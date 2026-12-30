@@ -21,7 +21,7 @@ namespace
 const int FIRMWARE_BLOCK_SIZE = 2 * 1024; // (4k is to big for ioctl)
 const int MAX_RETRIES = 500;
 const uint8_t WAIT_CTS = 0x80;
-const uint8_t WAIT_CTS_STC = 0x81;
+const int TUNE_COMPLETE_ATTEMPTS = 50; // One each 100 ms
 const uint32_t BOOT_IMAGE_ADDRESS = 0x00002000;
 const uint32_t DAB_IMDAGE_ADDRESS = 0x00086000;
 }
@@ -248,9 +248,22 @@ DABFrequencyList Si4684::getFrequencyList()
     return fullFreqList;
 }
 
-DABDigiradStatus Si4684::tuneFrequencyIndex(uint8_t index)
+DABDigiradStatus Si4684::tuneFrequencyIndex(uint8_t index, const std::function<bool()>& cancelled)
 {
 	VLOG(1) << "Tune to frequency index: " << (int) index;
+	const DABDigiradStatus notTuned((std::vector<uint8_t>()));
+
+	// Returns false when cancelled
+	const auto wait = [&cancelled](int milliseconds)
+	{
+		const int STEP_MS = 50;
+		for (int waited = 0; waited < milliseconds; waited += STEP_MS)
+		{
+			if (cancelled && cancelled()) return false;
+			std::this_thread::sleep_for(std::chrono::milliseconds(STEP_MS));
+		}
+		return true;
+	};
 
 	std::vector<uint8_t> tuneFreqParam;
 	tuneFreqParam.push_back(0x00); //Automatic Injection
@@ -260,14 +273,27 @@ DABDigiradStatus Si4684::tuneFrequencyIndex(uint8_t index)
 	tuneFreqParam.push_back(0x00); //Auto Ant cap
 	tuneFreqParam.push_back(0x00);
 
-	DABStatus tuneFreqStatus(sendCommand(SI468X_DAB_TUNE_FREQ, tuneFreqParam, 4, WAIT_CTS_STC, 1000));
-    if (tuneFreqStatus.error())
+	DABStatus tuneFreqStatus(sendCommand(SI468X_DAB_TUNE_FREQ, tuneFreqParam, 4, WAIT_CTS));
+
+	// Wait for Seek/Tune complete
+	if (!wait(1000)) return notTuned;
+	for (int attempt = 0; !tuneFreqStatus.error() && (attempt < TUNE_COMPLETE_ATTEMPTS); ++attempt)
+	{
+		tuneFreqStatus = getStatus();
+		if (tuneFreqStatus.STC_INT || !tuneFreqStatus.CTS) break;
+		if (!wait(100)) return notTuned;
+	}
+
+    if (tuneFreqStatus.error() || !tuneFreqStatus.CTS)
     {
         LOG(ERROR) << "Error tuning to frequency: " << tuneFreqStatus.toString();
-        return DABDigiradStatus(std::vector<uint8_t>());
+        return notTuned;
     }
 
-	std::this_thread::sleep_for( std::chrono::seconds(2));
+	// The reception status below decides, also when the chip did not report the end of tuning
+	LOG_IF(WARNING, !tuneFreqStatus.STC_INT) << "Tuning not reported as complete";
+
+	if (!wait(2000)) return notTuned;
 
 	VLOG(1) << "Read Digirad Status";
 	std::vector<uint8_t> params;
@@ -275,6 +301,11 @@ DABDigiradStatus Si4684::tuneFrequencyIndex(uint8_t index)
 	DABDigiradStatus radStatus(sendCommand(SI468X_DAB_DIGRAD_STATUS, params, 40, WAIT_CTS));
 	VLOG(1) << radStatus.toString();
     return radStatus;
+}
+
+DABDigiradStatus Si4684::getDigiradStatus()
+{
+	return DABDigiradStatus(sendCommand(SI468X_DAB_DIGRAD_STATUS, std::vector<uint8_t> ({0x00}), 40, WAIT_CTS));
 }
 
 DABServiceList Si4684::getServices()
@@ -309,7 +340,7 @@ bool Si4684::startService(uint32_t serviceId, uint32_t componentId)
 	DABStatus status(sendCommand(SI468X_START_DIGITAL_SERVICE, params, 4, WAIT_CTS));
 	VLOG(1) << "Start service result: " << status.toString();
 
-	return !status.error();
+	return status.CTS && !status.error();
 }
 
 bool Si4684::stopService(uint32_t serviceId, uint32_t componentId)

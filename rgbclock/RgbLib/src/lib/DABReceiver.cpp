@@ -26,12 +26,13 @@ const int MAX_LABEL_ATTEMPTS = 20; // One each 500 ms
 namespace Hardware
 {
 
-DABReceiver::DABReceiver(Si4684* siChip, Hardware::MainboardControl* mainboardControl, uint8_t frequencyIndex, uint32_t serviceId, uint32_t componentId) :
+DABReceiver::DABReceiver(Si4684* siChip, Hardware::MainboardControl* mainboardControl, uint8_t frequencyIndex, uint32_t serviceId, uint32_t componentId, const DABReceiverTimes& times) :
 	mSiChip(siChip),
 	mMainboardControl(mainboardControl),
 	mFrequencyIndex(frequencyIndex),
 	mServiceId(serviceId),
 	mComponentId(componentId),
+	mTimes(times),
 	mPowerCounter(0),
 	mPowerMutex(),
 	mPowerState(DABPowerState::Unknown),
@@ -192,87 +193,136 @@ void DABReceiver::stopReadThread()
     }
 }
 
+void DABReceiver::showInfo(const std::string& stationName, const std::string& info)
+{
+	mDABInfo.StationName = stationName;
+	mDABInfo.Info = info;
+	notifyObservers();
+}
+
+bool DABReceiver::tuneAndStart()
+{
+	const auto status = mSiChip->tuneFrequencyIndex(mFrequencyIndex, [this]() { return !mReadThreadRunning; });
+	if (!mReadThreadRunning)
+	{
+		return false;
+	}
+	if (!status.VALID)
+	{
+		LOG(WARNING) << "Tune frequency failed";
+		return false;
+	}
+	if (!mSiChip->startService(mServiceId, mComponentId))
+	{
+		LOG(WARNING) << "Service not found";
+		return false;
+	}
+	LOG(INFO) << "Radio started, RSSI: " << (int) status.RSSI << ", SNR: " << (int) status.SNR << ", FIC quality: " << (int) status.FIC_QUALITY;
+	return true;
+}
+
 void DABReceiver::readThread()
 {
+	using Clock = std::chrono::steady_clock;
+	using std::chrono::milliseconds;
+
 	pthread_setname_np(pthread_self(), "DAB Receiver");
+	showInfo("Tune...", "Search Station");
+
 	std::string stationLabel;
 	int labelAttempts = 0;
-	bool serviceStarted = false;
-	mDABInfo.StationName = "Tune...";
-	mDABInfo.Info = "Set Frequency";
-	notifyObservers();
-	if (mSiChip)
-	{
-		auto tuneResult = mSiChip->tuneFrequencyIndex(mFrequencyIndex);
-		if (tuneResult.VALID)
-		{
-			mDABInfo.StationName = "Tune...";
-			mDABInfo.Info = "Search Service";
-			notifyObservers();
-
-			if (mSiChip->startService(mServiceId, mComponentId))
-			{
-				serviceStarted = true;
-				//Clear he display after tune complete
-				mDABInfo.StationName = "";
-				mDABInfo.Info = "";
-			}
-			else
-			{
-				mDABInfo.StationName = "";
-				mDABInfo.Info = "Service not found";
-			}
-		}
-		else
-		{
-			LOG(ERROR) << "Tune frequency failed !!!";
-			mDABInfo.StationName = "";
-			mDABInfo.Info = "Tune frequency failed !";
-		}
-
-		notifyObservers();	
-	}
-
+	bool started = false;
+	bool qualitySeen = false; // The chip did report a reception quality since the start
+	Clock::time_point nextTune = Clock::now();
+	Clock::time_point nextCheck;
+	Clock::time_point lastReception;
 
     while (mReadThreadRunning)
     {
-        std::this_thread::sleep_for(std::chrono::milliseconds(500));
-		if (mSiChip)
+		if (mSiChip && !started && (Clock::now() >= nextTune))
 		{
-			auto status = mSiChip->getStatus();
-			if (status.DSRV_INT)
+			started = tuneAndStart();
+			if (!mReadThreadRunning)
 			{
-				auto serviceData = mSiChip->getServiceData();
-				
-				std::string text;
-				if (decodeRadioText(serviceData.mPayload, serviceData.BYTE_COUNT, text))
-				{
-					VLOG(1) << "Info: " << text << " (prefix: " << std::hex << (int) serviceData.mPayload[0] << " " << (int) serviceData.mPayload[1] << std::dec << ")";
-					mDABInfo.Info = text.empty() ? stationLabel : text;
-					notifyObservers();
-				}
+				break;
 			}
-
-			// The list of services can arrive later than the audio
-			if (serviceStarted && stationLabel.empty() && (labelAttempts < MAX_LABEL_ATTEMPTS))
+			if (started)
 			{
-				++labelAttempts;
-				stationLabel = findStationLabel();
-				if (!stationLabel.empty())
-				{
-					VLOG(1) << "Station: " << stationLabel;
-					mDABInfo.StationName = stationLabel;
-					if (mDABInfo.Info.empty()) mDABInfo.Info = stationLabel; // Until the first text arrives
-					notifyObservers();
-				}
+				labelAttempts = 0;
+				qualitySeen = false;
+				lastReception = Clock::now();
+				nextCheck = lastReception + milliseconds(mTimes.mReceptionCheckMs);
+				showInfo(stationLabel, stationLabel);
 			}
+			else
+			{
+				// An alarm may not remain silent: keep trying
+				nextTune = Clock::now() + milliseconds(mTimes.mRetryMs);
+				mDABInfo.ReceiveLevel = 0;
+				showInfo("", "No reception, retrying");
+			}
+		}
 
-			auto rssiInfo = mSiChip->getRssi();
-			mDABInfo.ReceiveLevel = rssiInfo.RSSI_HIGH > 64 ? 100 : rssiInfo.RSSI_HIGH * 100 / 64;
+        std::this_thread::sleep_for(milliseconds(mTimes.mPollMs));
+		if (!started || !mReadThreadRunning)
+		{
+			continue;
+		}
+
+		auto status = mSiChip->getStatus();
+		if (status.DSRV_INT)
+		{
+			auto serviceData = mSiChip->getServiceData();
+
+			std::string text;
+			if (decodeRadioText(serviceData.mPayload, serviceData.BYTE_COUNT, text))
+			{
+				VLOG(1) << "Info: " << text << " (prefix: " << std::hex << (int) serviceData.mPayload[0] << " " << (int) serviceData.mPayload[1] << std::dec << ")";
+				mDABInfo.Info = text.empty() ? stationLabel : text;
+				notifyObservers();
+			}
+		}
+
+		// The list of services can arrive later than the audio
+		if (stationLabel.empty() && (labelAttempts < MAX_LABEL_ATTEMPTS))
+		{
+			++labelAttempts;
+			stationLabel = findStationLabel();
+			if (!stationLabel.empty())
+			{
+				VLOG(1) << "Station: " << stationLabel;
+				// Show the complete name until the first text arrives
+				showInfo(stationLabel, mDABInfo.Info.empty() ? stationLabel : mDABInfo.Info);
+			}
+		}
+
+		auto rssiInfo = mSiChip->getRssi();
+		mDABInfo.ReceiveLevel = rssiInfo.RSSI_HIGH > 64 ? 100 : rssiInfo.RSSI_HIGH * 100 / 64;
+
+		if (Clock::now() >= nextCheck)
+		{
+			const auto reception = mSiChip->getDigiradStatus();
+			const auto now = Clock::now();
+			nextCheck = now + milliseconds(mTimes.mReceptionCheckMs);
+			qualitySeen = qualitySeen || (reception.FIC_QUALITY > 0);
+			// Only trust the quality when it was reported before: never interrupt a playing radio without reason
+			if ((reception.FIC_QUALITY > 0) || !qualitySeen)
+			{
+				lastReception = now;
+			}
+			else if (now - lastReception >= milliseconds(mTimes.mReceptionLostMs))
+			{
+				LOG(WARNING) << "Reception lost, tune again";
+				mSiChip->stopService(mServiceId, mComponentId);
+				started = false;
+				nextTune = now;
+				mDABInfo.ReceiveLevel = 0;
+				showInfo("", "No reception, retrying");
+			}
 		}
     }
 
-	if (mSiChip) mSiChip->stopService(mServiceId, mComponentId);
+	if (started) mSiChip->stopService(mServiceId, mComponentId);
 }
 
 std::string DABReceiver::findStationLabel()

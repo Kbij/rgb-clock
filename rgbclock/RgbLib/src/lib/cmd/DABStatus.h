@@ -16,7 +16,7 @@ namespace Hardware
 class DABStatus
 {
 public:
-    DABStatus(const std::vector<uint8_t>& data): CTS(), ERR_CMD(), DACQ_INT(), DSRV_INT(), STC_INT(), DFIC_INT(), DEVNT_INT(), DACF_INT(), PUP_STATE(), RFFE_ERR(), CMDOFERR(), REPOFERR(), ERROR(), mStatus0Complete(), mResp4Complete()
+    DABStatus(const std::vector<uint8_t>& data): CTS(), ERR_CMD(), DACQ_INT(), DSRV_INT(), STC_INT(), DFIC_INT(), DEVNT_INT(), DACF_INT(), PUP_STATE(), RFFE_ERR(), CMDOFERR(), REPOFERR(), ERRNR(), ERROR(), mStatus0Complete(), mStatus3Complete(), mResp4Complete()
     {
         parse(data);
     }

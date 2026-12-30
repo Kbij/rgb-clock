@@ -21,7 +21,7 @@ public:
 	virtual ~SPI();
 
     bool writeData(const std::vector<uint8_t>& data);
-	bool readWriteData(const std::vector<uint8_t>& writeData, std::vector<uint8_t>& readData);
+	virtual bool readWriteData(const std::vector<uint8_t>& writeData, std::vector<uint8_t>& readData);
 private:
 	bool openDevice();
 	void closeDevice();	

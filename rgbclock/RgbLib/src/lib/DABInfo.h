@@ -15,7 +15,7 @@ struct DABInfo
 {
     std::string StationName;
     std::string Info;
-    int ReceiveLevel;
+    int ReceiveLevel = 0;
 };
 }
 #endif /* !DABINFO_H_ */

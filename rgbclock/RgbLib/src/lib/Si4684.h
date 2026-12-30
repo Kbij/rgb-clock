@@ -11,6 +11,7 @@
 #include "SPI.h"
 #include "lib/cmd/DABCommands.h"
 #include <thread>
+#include <functional>
 #include <set>
 #include <stdint.h>
 
@@ -38,18 +39,20 @@ public:
 	bool init(const Si4684Settings& settings);
 	bool writeFlash(const Si4684Settings& settings);
 
-	DABStatus getStatus();
+	virtual DABStatus getStatus();
 	DABFunctionInfo getFunctionInfo();
    	DABFrequencyList getFrequencyList();
-	DABDigiradStatus tuneFrequencyIndex(uint8_t index);
-    DABServiceList getServices();
-	bool startService(uint32_t serviceId, uint32_t componentId);
-	bool stopService(uint32_t serviceId, uint32_t componentId);
+	// Takes seconds; stops waiting as soon as cancelled returns true
+	virtual DABDigiradStatus tuneFrequencyIndex(uint8_t index, const std::function<bool()>& cancelled = nullptr);
+	virtual DABDigiradStatus getDigiradStatus();
+    virtual DABServiceList getServices();
+	virtual bool startService(uint32_t serviceId, uint32_t componentId);
+	virtual bool stopService(uint32_t serviceId, uint32_t componentId);
 	DABComponentInfo getComponentInfo(uint32_t serviceId, uint32_t componentId);
-	DigitalServiceData getServiceData();
+	virtual DigitalServiceData getServiceData();
 	void getEnsembleInfo();
 	void getServiceInfo();
-	DABRssiInfo getRssi();
+	virtual DABRssiInfo getRssi();
 
 private:
 	bool powerUp();
