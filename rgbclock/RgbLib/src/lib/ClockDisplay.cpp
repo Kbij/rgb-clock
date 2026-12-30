@@ -949,35 +949,35 @@ void ClockDisplay::refreshThread()
         if (mDisplayState == DisplayState::stNormal)
         {
     		time_t rawTime;
-    		struct tm* timeInfo;
+    		struct tm timeInfo;
 
     		time(&rawTime);
-    		timeInfo = localtime(&rawTime);
+    		localtime_r(&rawTime, &timeInfo); // localtime is not thread safe
     		const bool forceRefresh = mForceRefresh.exchange(false);
     		if (forceRefresh)
     		{
     			mLCDisplay->clearGraphicDisplay();
     		}
-    		if ((timeInfo->tm_min != prevMin) || forceRefresh)
+    		if ((timeInfo.tm_min != prevMin) || forceRefresh)
     		{
     			std::stringstream hourStream;
     			hourStream.width(2);
     			hourStream.fill('0');
-    			hourStream << timeInfo->tm_hour;
+    			hourStream << timeInfo.tm_hour;
     			mLCDisplay->writeGraphicText(44, 0, hourStream.str(), FontType::Verdana20);
     			mLCDisplay->writeGraphicText(90, 0, ":", FontType::Verdana20);
 
     			std::stringstream minStream;
     			minStream.width(2);
     			minStream.fill('0');
-    			minStream << timeInfo->tm_min;
+    			minStream << timeInfo.tm_min;
     			mLCDisplay->writeGraphicText(104,0, minStream.str(), FontType::Verdana20);
 
     		}
 
     		if (mRadioOn)
     		{
-    	    	if (timeInfo->tm_sec != prevSec)
+    	    	if (timeInfo.tm_sec != prevSec)
     	    	{
         	    	drawRDS();
     	    	}
@@ -991,8 +991,8 @@ void ClockDisplay::refreshThread()
     			eraseSignal();
     		}
 
-    		prevMin = timeInfo->tm_min;
-    		prevSec = timeInfo->tm_sec;
+    		prevMin = timeInfo.tm_min;
+    		prevSec = timeInfo.tm_sec;
 
     		drawNTPState();
 			// update Alarm info

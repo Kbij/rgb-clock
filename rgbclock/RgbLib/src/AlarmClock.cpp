@@ -53,31 +53,37 @@ AlarmClock::~AlarmClock()
 	mKeyboard.unRegisterKeyboardObserver(this);
 	mRadio.unRegisterRadioObserver(&mDisplay);
 
-	std::lock_guard<std::recursive_mutex> lk_guard(mLightMutex);
-	if (mLight)
+	Hardware::Light* light;
 	{
-		unRegisterLight(mLight);
+		std::lock_guard<std::recursive_mutex> lk_guard(mLightMutex);
+		light = mLight;
 	}
+	unRegisterLight(light);
 }
+
+// Never call the keyboard while holding mLightMutex. The keyboard calls its observers while holding its own mutex,
+// they need the alarms, and a starting alarm needs mLightMutex: that would be a deadlock.
 
 void AlarmClock::registerLight(Hardware::Light *light)
 {
-	std::lock_guard<std::recursive_mutex> lk_guard(mLightMutex);
-
 	if (light)
 	{
-		mLight = light;
+		{
+			std::lock_guard<std::recursive_mutex> lk_guard(mLightMutex);
+			mLight = light;
+		}
 		mKeyboard.registerKeyboardObserver(light);
 	}
 }
 
 void AlarmClock::unRegisterLight(Hardware::Light *light)
 {
-	std::lock_guard<std::recursive_mutex> lk_guard(mLightMutex);
-
 	if (light)
 	{
 		mKeyboard.unRegisterKeyboardObserver(light);
+
+		// After this, nobody uses the light anymore and it can be deleted
+		std::lock_guard<std::recursive_mutex> lk_guard(mLightMutex);
 		mLight = nullptr;
 	}
 }

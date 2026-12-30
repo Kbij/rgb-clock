@@ -231,13 +231,14 @@ void RTC::setSystemTime(struct std::tm utcTime)
 	std::time_t utcTime_t = timegm(&utcTime);
 
 	// Convert the UTC time to local time
-	struct tm * setTime = localtime(&utcTime_t);
+	struct tm setTime;
+	localtime_r(&utcTime_t, &setTime);
 
 	// And now back to time_t for the settimeofday function
-	std::time_t setTime_t = mktime( setTime );
+	std::time_t setTime_t = mktime( &setTime );
 
     log("Set system time to UTC time: " + std::string(std::asctime(&utcTime)));
-	log("Converted to local time: " + std::string(std::asctime(setTime)));
+	log("Converted to local time: " + std::string(std::asctime(&setTime)));
 	log("setTime: " + std::string(std::ctime(&setTime_t)));
 
 	struct timeval val;

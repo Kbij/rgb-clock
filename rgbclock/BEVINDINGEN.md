@@ -13,15 +13,17 @@ Datum: 30 december 2026
 | 3B: radio start niet meer na snooze en uit | opgelost |
 | 3A: blokkering via het display, watchdog per thread | opgelost |
 | 3C: uit en snooze tijdens editeren | opgelost |
-| 2: lijst verspringt (verloren schermupdate) | opgelost; ontdenderen nog open |
+| 2: lijst verspringt (verloren schermupdate) | opgelost |
 | 1: tekenen zonder mutex | opgelost: alleen de displaythread tekent nog |
 | 3D: volumethread | opgelost |
 | 5: buildomgeving | opgelost, zie `bootstrap` |
 | 1: displaysnelheid, voorstel 1 en 2 | opgelost, nog te bevestigen op het toestel |
-| 3D (lamp) en 4 | open |
+| 3D: lamp | opgelost |
+| 4 | open |
 
 ### Extra gevonden en opgelost
 
+- **Verkeerd uur in zeldzame gevallen.** De displays en de alarmcontrole deelden via `localtime` hetzelfde geheugen. Ze gebruiken nu elk hun eigen kopie (`localtime_r`).
 - **Snooze werkte niet na 9 minuten alarm.** De teller werd pas na het uitzetten van de radio op 0 gezet. De alarmthread kon intussen denken dat de snoozetijd al om was, en het alarm meteen herstarten.
 - **Radio bleef intern aan na een alarm terwijl hij al speelde.** `pwrOn` telde dan dubbel, `pwrOff` maar één keer.
 - **Klok die wegvalt terwijl haar radio speelt:** haar display bleef aangemeld bij de DAB-ontvanger, met kans op een crash.
@@ -98,7 +100,7 @@ if (mUpdateEditDisplay.exchange(false))
 }
 ```
 
-**Mogelijke tweede oorzaak:** loslaten wordt niet ontdenderd. Eén gemiste meting (50 ms) kan een aanraking als twee drukken tellen, zie [Keyboard.cpp:302](RgbLib/src/lib/Keyboard.cpp#L302).
+Ontdenderen in software is niet nodig: de touchchip (MPR121) filtert zelf.
 
 ## 3. Vastlopen bij alarm uitzetten
 
@@ -144,7 +146,7 @@ Door een zeldzame race bij het verlaten van de editeermodus kan `mCurrentEditor`
 
 ### D. Zeldzamere deadlocks
 
-- **Lamp aan- of afmelden terwijl een alarm start:** drie threads kunnen in een kring wachten op `mLightMutex`, `mKeyboardObserversMutex` en `mAlarmsMutex`.
+- **Opgelost:** **lamp aan- of afmelden terwijl een alarm start:** drie threads kunnen in een kring wachten op `mLightMutex`, `mKeyboardObserversMutex` en `mAlarmsMutex`.
 - **Opgelost:** **nieuw alarm met langzaam stijgend volume terwijl de vorige volumethread nog loopt:** `pwrOn` wacht met `mRadioMutex` vast op die thread, die zelf `mRadioMutex` nodig kan hebben.
 
 ## 4. Andere fouten
@@ -192,4 +194,5 @@ Bibliotheken die het script ophaalt: gflags 2.2.2, glog 0.4.0, googletest 1.10.0
 4. ~~3C: uit en snooze tijdens editeren~~ (gedaan)
 5. ~~2: verspringen van de lijst~~ (gedaan)
 6. ~~1: displaysnelheid~~ (gedaan)
-7. 3D en 4: overige fouten
+7. ~~3D: deadlocks~~ (gedaan)
+8. 4: overige fouten
