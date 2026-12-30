@@ -134,6 +134,7 @@ bool Si4684::init(const Si4684Settings& settings)
 
 	DABPartInfo partInfo(sendCommand(SI468X_GET_PART_INFO, std::vector<uint8_t> ({0x00}), 23, WAIT_CTS, 1));
 	LOG(INFO) << "Si4684 Radio partinfo:" << partInfo.toString();
+	LOG(INFO) << "Si4684 DAB firmware version: " << getFunctionInfo().toString();
 
 	//Set output selection of the mainboard
 	if (mMainboardControl) mMainboardControl->selectInput(InputSelection::RadioIn);
@@ -232,7 +233,7 @@ DABStatus Si4684::getStatus()
 
 DABFunctionInfo Si4684::getFunctionInfo()
 {
-	DABFunctionInfo info(sendCommand(SI468X_GET_FUNC_INFO, std::vector<uint8_t> ({}), 12, WAIT_CTS));
+	DABFunctionInfo info(sendCommand(SI468X_GET_FUNC_INFO, std::vector<uint8_t> ({0x00}), 12, WAIT_CTS));
 	return info;
 }
 
