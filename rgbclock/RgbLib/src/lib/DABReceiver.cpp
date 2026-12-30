@@ -230,6 +230,7 @@ void DABReceiver::readThread()
 	showInfo("Tune...", "Search Station");
 
 	std::string stationLabel;
+	std::string shortName;
 	int labelAttempts = 0;
 	bool started = false;
 	bool qualitySeen = false; // The chip did report a reception quality since the start
@@ -252,7 +253,7 @@ void DABReceiver::readThread()
 				qualitySeen = false;
 				lastReception = Clock::now();
 				nextCheck = lastReception + milliseconds(mTimes.mReceptionCheckMs);
-				showInfo(stationLabel, stationLabel);
+				showInfo(shortName, stationLabel);
 			}
 			else
 			{
@@ -290,9 +291,10 @@ void DABReceiver::readThread()
 			stationLabel = findStationLabel();
 			if (!stationLabel.empty())
 			{
-				VLOG(1) << "Station: " << stationLabel;
+				shortName = findShortName(stationLabel);
+				VLOG(1) << "Station: " << stationLabel << ", short name: " << shortName;
 				// Show the complete name until the first text arrives
-				showInfo(stationLabel, mDABInfo.Info.empty() ? stationLabel : mDABInfo.Info);
+				showInfo(shortName, mDABInfo.Info.empty() ? stationLabel : mDABInfo.Info);
 			}
 		}
 
@@ -323,6 +325,14 @@ void DABReceiver::readThread()
     }
 
 	if (started) mSiChip->stopService(mServiceId, mComponentId);
+}
+
+// The broadcaster chooses this name of maximum 8 letters, for small displays
+std::string DABReceiver::findShortName(const std::string& stationLabel)
+{
+	const auto info = mSiChip->getServiceInfo(mServiceId);
+	const std::string shortName = dabToAscii(info.shortLabel(), info.CHARSET);
+	return shortName.empty() ? stationLabel : shortName;
 }
 
 std::string DABReceiver::findStationLabel()

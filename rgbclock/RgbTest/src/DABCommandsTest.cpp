@@ -8,6 +8,7 @@
 #include "gtest/gtest.h"
 #include "lib/cmd/DABFunctionInfo.h"
 #include "lib/cmd/DABServiceList.h"
+#include "lib/cmd/DABServiceInfo.h"
 #include "lib/RadioText.h"
 #include "glog/stl_logging.h"
 #include "glog/logging.h"
@@ -132,4 +133,21 @@ TEST(RadioText, CharacterSets)
 			for (char c : Hardware::dabToAscii(std::string(3, (char) first) + "\x80", charset)) EXPECT_TRUE((c >= ' ') && (c <= '~'));
 		}
 	}
+}
+
+TEST(DABCommands, ServiceInfoShortName)
+{
+	std::vector<uint8_t> data({0x80, 0, 0, 0xC0, 0, 2, 0, 0});
+	const std::string label("VRT StuBru      ");
+	data.insert(data.end(), label.begin(), label.end());
+	data.push_back(0xC0); // 0x0FC0, as received from this station
+	data.push_back(0x0F);
+	Hardware::DABServiceInfo info(data);
+	EXPECT_TRUE(info.VALID);
+	EXPECT_EQ(label, info.LABEL);
+	EXPECT_EQ(0x0FC0, info.CHAR_ABREV);
+	EXPECT_EQ("StuBru", info.shortLabel());
+
+	EXPECT_FALSE(Hardware::DABServiceInfo({0xC0, 0, 0, 0xC0, 0x03}).VALID);
+	EXPECT_EQ("", Hardware::DABServiceInfo({}).shortLabel());
 }

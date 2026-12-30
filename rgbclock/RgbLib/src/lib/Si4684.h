@@ -51,7 +51,7 @@ public:
 	DABComponentInfo getComponentInfo(uint32_t serviceId, uint32_t componentId);
 	virtual DigitalServiceData getServiceData();
 	void getEnsembleInfo();
-	void getServiceInfo();
+	virtual DABServiceInfo getServiceInfo(uint32_t serviceId);
 	virtual DABRssiInfo getRssi();
 
 private:

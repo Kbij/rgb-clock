@@ -406,11 +406,17 @@ void Si4684::getEnsembleInfo()
 	LOG(INFO) << "info: " << std::endl << vectorToHexString(result, true, true);
 }
 
-void Si4684::getServiceInfo()
+DABServiceInfo Si4684::getServiceInfo(uint32_t serviceId)
 {
 	VLOG(1) << "Get Service Info";
-	auto result = sendCommand(SI468X_DAB_GET_SERVICE_INFO, std::vector<uint8_t> ({0x00}), 32, WAIT_CTS);
-	LOG(INFO) << "info: " << std::endl << vectorToHexString(result, true, true);
+
+	std::vector<uint8_t> params(3); // ARG1..3: 0
+	params.push_back(serviceId & 0xFF);
+	params.push_back((serviceId >> 8) & 0xFF);
+	params.push_back((serviceId >> 16) & 0xFF);
+	params.push_back((serviceId >> 24) & 0xFF);
+
+	return DABServiceInfo(sendCommand(SI468X_DAB_GET_SERVICE_INFO, params, 26, WAIT_CTS));
 }
 
 DABRssiInfo Si4684::getRssi()

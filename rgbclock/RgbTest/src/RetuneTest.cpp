@@ -40,7 +40,7 @@ bool waitFor(const std::function<bool()>& condition, int timeoutMs = 3000)
 class ChipSimulator: public Hardware::Si4684
 {
 public:
-	ChipSimulator(Hardware::SPI& spi): Si4684(spi, nullptr), mReception(true), mServiceFound(true), mReportsQuality(true), mTunes(0), mStarts(0), mStops(0) {};
+	ChipSimulator(Hardware::SPI& spi): Si4684(spi, nullptr), mReception(true), mServiceFound(true), mReportsQuality(true), mHasShortName(true), mTunes(0), mStarts(0), mStops(0) {};
 
 	Hardware::DABStatus getStatus() { return Hardware::DABStatus({0x80, 0, 0, 0xC0, 0}); }
 	Hardware::DABDigiradStatus tuneFrequencyIndex(uint8_t index, const std::function<bool()>& cancelled) { ++mTunes; return getDigiradStatus(); }
@@ -60,9 +60,18 @@ public:
 	}
 	bool startService(uint32_t serviceId, uint32_t componentId) { if (mServiceFound) ++mStarts; return mServiceFound; }
 	bool stopService(uint32_t serviceId, uint32_t componentId) { ++mStops; return true; }
+	Hardware::DABServiceInfo getServiceInfo(uint32_t serviceId) 
+	{
+		if (!mHasShortName) return Hardware::DABServiceInfo({});
+		std::vector<uint8_t> data({0x80, 0, 0, 0xC0, 0, 2, 0, 0});
+		const std::string label("Studio Brussel  ");
+		data.insert(data.end(), label.begin(), label.end());
+		data.insert(data.end(), {0xC0, 0xE1}); // Stu + Bru
+		return Hardware::DABServiceInfo(data);
+	}
 	Hardware::DABRssiInfo getRssi() { return Hardware::DABRssiInfo({}); }
 
-	std::atomic_bool mReception, mServiceFound, mReportsQuality;
+	std::atomic_bool mReception, mServiceFound, mReportsQuality, mHasShortName;
 	std::atomic_int mTunes, mStarts, mStops;
 };
 
@@ -90,7 +99,7 @@ protected:
 		times.mReceptionLostMs = 200;
 		return times;
 	}
-	bool playing() { return waitFor([this]() { return mObserver.info().StationName == "Studio Brussel"; }); }
+	bool playing() { return waitFor([this]() { return mObserver.info().StationName == "StuBru"; }); }
 
 	Hardware::SPI mSpi;
 	ChipSimulator mChip;
@@ -177,6 +186,20 @@ TEST_F(Retune, NoQualityReportedDoesNotInterrupt)
 	std::this_thread::sleep_for(std::chrono::milliseconds(600));
 	EXPECT_EQ(1, mChip.mTunes);
 	EXPECT_EQ(0, mChip.mStops);
+}
+
+TEST_F(Retune, ShowsShortAndFullName)
+{
+	mReceiver.powerOn();
+	ASSERT_TRUE(playing());
+	EXPECT_EQ("Studio Brussel", mObserver.info().Info); // Until the first text
+}
+
+TEST_F(Retune, FullNameWithoutShortName)
+{
+	mChip.mHasShortName = false;
+	mReceiver.powerOn();
+	EXPECT_TRUE(waitFor([this]() { return mObserver.info().StationName == "Studio Brussel"; }));
 }
 
 TEST_F(Retune, PowerOffStopsRetrying)

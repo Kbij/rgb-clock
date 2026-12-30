@@ -19,6 +19,7 @@
 #include "DABRssiInfo.h"
 #include "DABReadProperty.h"
 #include "DABFunctionInfo.h"
+#include "DABServiceInfo.h"
 
 #endif /* !DABCOMMANDS_H_ */
 

@@ -66,6 +66,7 @@ private:
 	bool tuneAndStart();
 	void showInfo(const std::string& stationName, const std::string& info);
 
+	std::string findShortName(const std::string& stationLabel);
 	std::string findStationLabel(); // Empty when not (yet) known
 	void notifyObservers();
 
