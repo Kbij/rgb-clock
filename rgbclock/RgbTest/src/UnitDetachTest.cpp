@@ -27,14 +27,15 @@ namespace
 const uint8_t KEYBOARD_ADDRESS = 0x5A;
 const uint8_t ELECTRODE_CONFIG_REGISTER = 0x5E;
 
-// Simulates the touch chip
+// Simulates the touch chip. Like the real MPR121, a read always starts at register 0,
+// because there is a I2C stop between writing the register address and reading.
 class KeyboardBus: public Hardware::I2C
 {
 public:
-	KeyboardBus(): mFail(false), mTouched(0), mElectrodeConfig(0x0C) {};
+	KeyboardBus(): mFail(false), mTouched(0), mElectrodeConfig(0x0C), mLargeReads(true), mResets(0) {};
 	bool readData(uint8_t address, uint8_t reg, uint8_t& byte, int retryCount)
 	{
-		byte = (address == KEYBOARD_ADDRESS && reg == ELECTRODE_CONFIG_REGISTER) ? mElectrodeConfig.load() : 0;
+		byte = (address == KEYBOARD_ADDRESS) ? (mTouched & 0xFF) : 0;
 		return !mFail;
 	}
 	bool readData(uint8_t address, uint8_t reg, uint16_t& word, int retryCount)
@@ -42,9 +43,25 @@ public:
 		word = mFail ? 0 : mTouched.load();
 		return !mFail;
 	}
+	bool readWriteData(uint8_t address, const std::vector<uint8_t>& writeData, std::vector<uint8_t>& readData, int retryCount)
+	{
+		if ((address == KEYBOARD_ADDRESS) && mLargeReads && (readData.size() > ELECTRODE_CONFIG_REGISTER))
+		{
+			readData[0] = mTouched & 0xFF;
+			readData[ELECTRODE_CONFIG_REGISTER] = mElectrodeConfig;
+		}
+		return !mFail;
+	}
+	bool writeRegByte(uint8_t address, uint8_t reg, uint8_t byte, int retryCount)
+	{
+		if ((address == KEYBOARD_ADDRESS) && (reg == 0x80)) ++mResets;
+		return !mFail;
+	}
 	std::atomic_bool mFail;
 	std::atomic<uint16_t> mTouched;
 	std::atomic<uint8_t> mElectrodeConfig;
+	std::atomic_bool mLargeReads;
+	std::atomic_int mResets; // Each initialisation starts with a soft reset
 };
 
 class KeyCounter: public Hardware::KeyboardObserverIf
@@ -117,6 +134,26 @@ TEST(UnitDetach, ChipResetDetaches)
 	bus.mFail = false;
 	sleepMs(200);
 	EXPECT_FALSE(keyboard.isAttached());
+}
+
+// When the reset can not be detected, the unit must remain attached
+TEST(UnitDetach, WithoutResetDetection)
+{
+	KeyboardBus bus;
+	bus.mLargeReads = false;
+	Hardware::MainboardControl mainboard(bus, 1, 0x20, false);
+	Hardware::Keyboard keyboard(bus, KEYBOARD_ADDRESS, mainboard);
+	sleepMs(KEYBOARD_START_MS);
+	EXPECT_TRUE(keyboard.isAttached());
+	EXPECT_EQ(1, bus.mResets);
+
+	// After a disturbance the keyboard is initialised again, to be sure
+	bus.mFail = true;
+	sleepMs(300);
+	bus.mFail = false;
+	sleepMs(500);
+	EXPECT_TRUE(keyboard.isAttached());
+	EXPECT_EQ(2, bus.mResets);
 }
 
 // The unit disappears with a ringing alarm; its alarm thread must be stopped

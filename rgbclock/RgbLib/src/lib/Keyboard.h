@@ -42,6 +42,7 @@ private:
 	void stopReadThread();
 	void readThread();
 	bool readTouchStatus(uint16_t& touchStatus);
+	bool readElectrodeConfig(uint8_t& electrodeConfig);
 
 	void startKeyboardWorkerThread();
 	void stopKeyboardWorkerThread();
@@ -57,7 +58,7 @@ private:
 	I2C &mI2C;
 	std::atomic_bool mAttached;
 	// Only used by the read thread
-	bool mVerifyChip;
+	bool mCanVerifyChip;
 	bool mReadFailing;
 	std::chrono::steady_clock::time_point mReadFailingSince;
 	const uint8_t mAddress;

@@ -25,6 +25,8 @@ const int LONG_MASK = 0x80;
 const int LONG_MASKREPEAT = 0x100;
 const int MONITORED_KEYS = 9;
 
+const uint8_t ELECTRODES_ENABLED = 0x0C;
+
 // A disturbance on the long wires may not remove the unit immediately
 const int DETACH_AFTER_MS = 2000;
 
@@ -36,7 +38,7 @@ const int WORKER_WATCHDOG_MS = 20000;
 Keyboard::Keyboard(I2C &i2c, uint8_t address, Hardware::MainboardControl &mainboardControl) :
 	mI2C(i2c),
 	mAttached(true), // We assume it is attached
-	mVerifyChip(true),
+	mCanVerifyChip(false),
 	mReadFailing(false),
 	mReadFailingSince(),
 	mAddress(address),
@@ -226,7 +228,7 @@ void Keyboard::init()
 	  // the number of electrodes and 0x00 every time a register needs
 	  // to change. In a production system, this register will only need
 	  // to be written when the mode is changed from Standby to Run or vice versa.
-      mI2C.writeRegByte(mAddress, ELECTRODE_CONFIG, 0x0C);
+      mI2C.writeRegByte(mAddress, ELECTRODE_CONFIG, ELECTRODES_ENABLED);
 
 	  // Section F
 	  // Description:
@@ -272,6 +274,19 @@ void Keyboard::stopReadThread()
     }
 }
 
+// The MPR121 forgets the register address after a I2C stop, and I2C::readData sends a stop between writing the
+// address and reading. So a read always starts at register 0: read everything up to the wanted register.
+bool Keyboard::readElectrodeConfig(uint8_t& electrodeConfig)
+{
+	std::vector<uint8_t> registers(ELECTRODE_CONFIG + 1);
+	if (!mI2C.readWriteData(mAddress, std::vector<uint8_t>({ELE0_ELE7_TOUCH_STATUS}), registers, 0))
+	{
+		return false;
+	}
+	electrodeConfig = registers[ELECTRODE_CONFIG];
+	return true;
+}
+
 bool Keyboard::readTouchStatus(uint16_t& touchStatus)
 {
 	if (!mAttached)
@@ -282,18 +297,24 @@ bool Keyboard::readTouchStatus(uint16_t& touchStatus)
 	// Must read high and low byte in one read. No retries, the next read follows in 50 ms
 	bool success = mI2C.readData(mAddress, ELE0_ELE7_TOUCH_STATUS, touchStatus, 0);
 
-	if (success && mVerifyChip)
+	if (success && mReadFailing)
 	{
 		// The unit could have been without power. Then all its chips lost their settings
-		uint8_t electrodeConfig = 0;
-		success = mI2C.readData(mAddress, ELECTRODE_CONFIG, electrodeConfig, 0);
-		if (success && (electrodeConfig == 0))
+		if (mCanVerifyChip)
 		{
-			LOG(ERROR) << "Keyboard chip was reset, the unit must be initialised again";
-			mAttached = false;
-			return false;
+			uint8_t electrodeConfig = 0;
+			success = readElectrodeConfig(electrodeConfig);
+			if (success && (electrodeConfig == 0)) // Default value after a reset
+			{
+				LOG(ERROR) << "Keyboard chip was reset, the unit must be initialised again";
+				mAttached = false;
+				return false;
+			}
 		}
-		mVerifyChip = !success;
+		else
+		{
+			init();
+		}
 	}
 
 	const auto now = std::chrono::steady_clock::now();
@@ -307,7 +328,6 @@ bool Keyboard::readTouchStatus(uint16_t& touchStatus)
 		return true;
 	}
 
-	mVerifyChip = true;
 	if (!mReadFailing)
 	{
 		mReadFailing = true;
@@ -328,6 +348,11 @@ void Keyboard::readThread()
 	std::this_thread::sleep_for(std::chrono::milliseconds(2000));
 
 	mMainboardControl.promiseWatchdog(this, READER_WATCHDOG_MS);
+
+	// Only trust the reset detection when it works on a chip that is certainly initialised
+	uint8_t electrodeConfig = 0;
+	mCanVerifyChip = readElectrodeConfig(electrodeConfig) && (electrodeConfig == ELECTRODES_ENABLED);
+	LOG(INFO) << "Keyboard reset detection: " << (mCanVerifyChip ? "active" : "not available") << ", electrode config: " << (int) electrodeConfig;
 
     while (mReadThreadRunning == true)
     {
