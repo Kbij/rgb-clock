@@ -6,10 +6,11 @@
  */
 
 #include "Config.h"
-#include "tinyxml2.h"
+#include "lib/JsonText.h"
 
 #include <glog/logging.h>
 #include <gflags/gflags.h>
+#include <stdexcept>
 #include <string>
 
 
@@ -26,117 +27,106 @@ Config::Config(const std::string& settingsFile):
 	mConfiguredUnits(),
 	mSystemConfig()
 {
-	loadXML();
+	load();
 }
 
 Config::~Config() {
 }
 
-bool getInteger(tinyxml2::XMLElement* element, const std::string& name, int& value, int defaultVal)
+// Missing: the default. Throws when the value is invalid.
+int getInteger(const Json::Value& json, const std::string& name, int defaultVal)
 {
-	value = defaultVal;
-	tinyxml2::XMLElement *integerElement = element->FirstChildElement(name.c_str());
-	if ( integerElement != nullptr )
+	const Json::Value value = json.get(name, defaultVal);
+	if (!value.isInt())
 	{
-		std::string integerString = integerElement->GetText();
-		value = std::stoi(integerString);
-		return true;
+		throw std::runtime_error("'" + name + "' must be an integer");
 	}
-	return false;
+	return value.asInt();
 }
 
-bool getByte(tinyxml2::XMLElement* element, const std::string& name, uint8_t& value)
+uint8_t getByte(const Json::Value& json, const std::string& name)
 {
-	int intValue = 0;
-	bool result = getInteger(element, name, intValue, 0);
-	value = intValue;
-
-	return result;
-}
-
-bool getDouble(tinyxml2::XMLElement* element, const std::string& name, double& value, double defaultVal)
-{
-	tinyxml2::XMLElement *doubleElement = element->FirstChildElement(name.c_str());
-	value = defaultVal;
-	if ( doubleElement != nullptr )
+	const int value = getInteger(json, name, 0);
+	if ((value < 0) || (value > 255))
 	{
-		std::string doubleString = doubleElement->GetText();
-		value = std::stod(doubleString);
-		return true;
+		throw std::runtime_error("'" + name + "' must be from 0 to 255");
 	}
-	return false;
+	return value;
 }
 
 // A mistake in these settings may not prevent the clock from starting
-void loadRemote(tinyxml2::XMLElement* settings, SystemConfig& systemConfig)
+void loadRemote(const Json::Value& settings, SystemConfig& systemConfig)
 {
 	systemConfig.mRemotePort = DEFAULT_REMOTE_PORT;
-	tinyxml2::XMLElement* port = settings->FirstChildElement("remote_port");
-	if (port != nullptr && ((port->QueryIntText(&systemConfig.mRemotePort) != tinyxml2::XML_SUCCESS)
-		|| (systemConfig.mRemotePort < 1) || (systemConfig.mRemotePort > 65535)))
+	const Json::Value port = settings.get("remote_port", DEFAULT_REMOTE_PORT);
+	if (port.isInt() && (port.asInt() >= 1) && (port.asInt() <= 65535))
+	{
+		systemConfig.mRemotePort = port.asInt();
+	}
+	else
 	{
 		LOG(ERROR) << "Invalid remote_port, using " << DEFAULT_REMOTE_PORT;
-		systemConfig.mRemotePort = DEFAULT_REMOTE_PORT;
 	}
 
-	tinyxml2::XMLElement* password = settings->FirstChildElement("remote_password");
-	if (password != nullptr && password->GetText() != nullptr)
+	const Json::Value password = settings.get("remote_password", "");
+	if (password.isString())
 	{
-		systemConfig.mRemotePassword = password->GetText();
+		systemConfig.mRemotePassword = password.asString();
+	}
+	else
+	{
+		LOG(ERROR) << "remote_password must be a string";
 	}
 }
 
-void Config::loadXML()
+void Config::load()
 {
 	LOG(INFO) << "Reading settings file: " << mSettingsFile;
-	tinyxml2::XMLDocument xmlDoc;
 
 	try
 	{
-		tinyxml2::XMLError eResult = xmlDoc.LoadFile(mSettingsFile.c_str());
-		if (eResult != tinyxml2::XML_SUCCESS)
+		Json::Value settings;
+		std::string error;
+		if (!Hardware::readJsonFile(mSettingsFile, settings, error))
 		{
-			LOG(ERROR) << "Error reading xml: " << eResult;
-			return;
+			throw std::runtime_error(error);
 		}
 
-		tinyxml2::XMLElement* settings = xmlDoc.FirstChildElement("settings");
-		if (settings == nullptr)
-		{
-			LOG(ERROR) << "Settings not found";
-			return;
-		}
-
-		getByte(settings, "hw_revision", mSystemConfig.mHardwareRevision);
-		getByte(settings, "rtc_addr", mSystemConfig.mRtc);
-		getByte(settings, "radio_addr", mSystemConfig.mRadio);
-		getInteger(settings, "frequency_id", mSystemConfig.mFrequencyId, 30);  //StuBru :-)
-		getInteger(settings, "service_id", mSystemConfig.mServiceId, 25348);  //StuBru :-)
-		getInteger(settings, "component_id", mSystemConfig.mComponentId, 8);  //StuBru :-)
-		getByte(settings, "centralio_addr", mSystemConfig.mCentralIO);
+		mSystemConfig.mHardwareRevision = getByte(settings, "hw_revision");
+		mSystemConfig.mRtc = getByte(settings, "rtc_addr");
+		mSystemConfig.mRadio = getByte(settings, "radio_addr");
+		mSystemConfig.mFrequencyId = getInteger(settings, "frequency_id", 30);  //StuBru :-)
+		mSystemConfig.mServiceId = getInteger(settings, "service_id", 25348);  //StuBru :-)
+		mSystemConfig.mComponentId = getInteger(settings, "component_id", 8);  //StuBru :-)
+		mSystemConfig.mCentralIO = getByte(settings, "centralio_addr");
 		loadRemote(settings, mSystemConfig);
-		for (tinyxml2::XMLElement* unit = settings->FirstChildElement("clockunit"); unit != NULL; unit = unit->NextSiblingElement())
+
+		const Json::Value units = settings.get("clockunits", Json::Value(Json::arrayValue));
+		if (!units.isArray())
 		{
-			UnitConfig unitSettings;
-			const char* name = unit->Attribute("name");
-			if (name)
-			{
-				unitSettings.mName = name;
-	        	LOG(INFO) << "Unit found: " << unitSettings.mName;
-
-	        	getByte(unit, "light_addr", unitSettings.mLight);
-	        	getByte(unit, "keyboard_addr", unitSettings.mKeyboard);
-	        	getByte(unit, "amplifier_addr", unitSettings.mAmplifier);
-	        	getByte(unit, "lcd_addr", unitSettings.mLCD);
-	        	getByte(unit, "lightsensor_addr", unitSettings.mLightSensor);
-	        	if (mSystemConfig.mHardwareRevision > 1)
-	            {
-	        		getByte(unit, "backlight_addr", unitSettings.mBackLight);
-	            }
-				mConfiguredUnits[unitSettings.mName] = unitSettings;
-			}
+			throw std::runtime_error("'clockunits' must be a list");
 		}
+		for (const auto& unit : units)
+		{
+			if (!unit.isObject() || !unit["name"].isString())
+			{
+				throw std::runtime_error("Each of the 'clockunits' must have a 'name'");
+			}
+			UnitConfig unitSettings;
+			unitSettings.mName = unit["name"].asString();
+			LOG(INFO) << "Unit found: " << unitSettings.mName;
 
+			unitSettings.mLight = getByte(unit, "light_addr");
+			unitSettings.mKeyboard = getByte(unit, "keyboard_addr");
+			unitSettings.mAmplifier = getByte(unit, "amplifier_addr");
+			unitSettings.mLCD = getByte(unit, "lcd_addr");
+			unitSettings.mLightSensor = getByte(unit, "lightsensor_addr");
+			if (mSystemConfig.mHardwareRevision > 1)
+			{
+				unitSettings.mBackLight = getByte(unit, "backlight_addr");
+			}
+			mConfiguredUnits[unitSettings.mName] = unitSettings;
+		}
 	}
 	catch (const std::exception& ex)
 	{

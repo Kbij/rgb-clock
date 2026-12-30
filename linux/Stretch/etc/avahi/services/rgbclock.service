@@ -1,7 +1,7 @@
 <?xml version="1.0" standalone='no'?>
 <!DOCTYPE service-group SYSTEM "avahi-service.dtd">
 <!-- Copy to /etc/avahi/services: the app then finds the clock without knowing its address.
-     The port must be the same as remote_port in settings.xml.
+     The port must be the same as remote_port in settings.json.
      Only IPv4: the clock does not listen on IPv6 -->
 <service-group>
   <name replace-wildcards="yes">RgbClock on %h</name>

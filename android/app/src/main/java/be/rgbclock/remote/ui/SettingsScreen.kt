@@ -121,7 +121,7 @@ fun SettingsScreen(viewModel: MainViewModel, config: ClockConfig?, onClose: () -
                     )
                     OutlinedTextField(
                         password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Wachtwoord") },
-                        supportingText = { Text("remote_password in settings.xml op de klok") },
+                        supportingText = { Text("remote_password in settings.json op de klok") },
                         singleLine = true,
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),

@@ -91,7 +91,7 @@ TEST(ClockDisplay, LongTextIsShownInPages)
 	Hardware::RTC rtc(bus, 0x68);
 	Hardware::MainboardControl mainboard(bus, 1, 0x20, false);
 	Hardware::SystemClock clock;
-	App::AlarmManager alarmManager("alarms-pages.xml", {"unit1", "unit2"}, mainboard, clock);
+	App::AlarmManager alarmManager("alarms-pages.json", {"unit1", "unit2"}, mainboard, clock);
 	Hardware::Keyboard keyboard1(bus, 0x5A, mainboard);
 	Hardware::Keyboard keyboard2(bus, 0x5B, mainboard);
 	App::UnitConfig unitConfig1, unitConfig2;
@@ -135,7 +135,7 @@ TEST(ClockDisplay, LongTextIsShownInPages)
 		sleepMs(600);
 		EXPECT_LT(measure(bus, "Radio off"), 5);
 	}
-	std::system("rm -f alarms-pages.xml");
+	std::system("rm -f alarms-pages.json");
 }
 
 #endif

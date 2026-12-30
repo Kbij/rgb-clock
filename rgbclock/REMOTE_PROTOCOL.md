@@ -18,11 +18,11 @@ De alarmen gaan af op de klok zelf. De app en de wifi zijn daar niet voor nodig.
 
 ## 2. Klok instellen
 
-In `settings.xml`, binnen `<settings>`:
+In `settings.json`:
 
-```xml
-<remote_port>5577</remote_port>
-<remote_password>minstens-12-tekens</remote_password>
+```json
+"remote_port": 5577,
+"remote_password": "minstens-12-tekens",
 ```
 
 - Zonder `remote_password`, of met minder dan 12 tekens, staat de bediening op afstand uit.
@@ -231,14 +231,16 @@ De pc-versie van RgbClock (Linux x86_64) werkt als simulator, met alle units en 
 ```bash
 ./bootstrap x86
 mkdir -p /tmp/rgbsim && cd /tmp/rgbsim
-cat > settings.xml <<'EOF'
-<settings>
-  <hw_revision>2</hw_revision>
-  <centralio_addr>32</centralio_addr>
-  <remote_password>simulator-password</remote_password>
-  <clockunit name="Koen"><light_addr>67</light_addr><backlight_addr>66</backlight_addr><keyboard_addr>91</keyboard_addr><amplifier_addr>109</amplifier_addr><lcd_addr>34</lcd_addr><lightsensor_addr>57</lightsensor_addr></clockunit>
-  <clockunit name="Unit1"><light_addr>65</light_addr><backlight_addr>64</backlight_addr><keyboard_addr>90</keyboard_addr><amplifier_addr>108</amplifier_addr><lcd_addr>33</lcd_addr><lightsensor_addr>41</lightsensor_addr></clockunit>
-</settings>
+cat > settings.json <<'EOF'
+{
+  "hw_revision": 2,
+  "centralio_addr": 32,
+  "remote_password": "simulator-password",
+  "clockunits": [
+    {"name": "Koen", "light_addr": 67, "backlight_addr": 66, "keyboard_addr": 91, "amplifier_addr": 109, "lcd_addr": 34, "lightsensor_addr": 57},
+    {"name": "Unit1", "light_addr": 65, "backlight_addr": 64, "keyboard_addr": 90, "amplifier_addr": 108, "lcd_addr": 33, "lightsensor_addr": 41}
+  ]
+}
 EOF
 <pad naar rgbclock>/bin-x86/RgbClock -logtostderr -v=1 -disablewatchdog
 ```

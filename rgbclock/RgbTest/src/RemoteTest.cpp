@@ -34,7 +34,7 @@
 namespace
 {
 const std::string PASSWORD = "correct-horse-battery";
-const std::string ALARM_FILE = "alarms-remote.xml";
+const std::string ALARM_FILE = "alarms-remote.json";
 
 Json::Value parse(const std::string& text)
 {
@@ -320,7 +320,7 @@ TEST_F(Remote, BusyWhileAClockIsEditing)
 
 TEST_F(Remote, SaveFailureChangesNothing)
 {
-	App::AlarmManager manager("does-not-exist/alarms.xml", {"unit1"}, mWatchdog, mClock);
+	App::AlarmManager manager("does-not-exist/alarms.json", {"unit1"}, mWatchdog, mClock);
 	App::RemoteControl control(manager, mRegistry, "test");
 	const Json::Value response = parse(control.handleRequest(R"({"cmd":"alarm.add","args":)" + ALARM + "}"));
 	EXPECT_EQ("save_failed", response["error"]["code"].asString());
@@ -328,10 +328,10 @@ TEST_F(Remote, SaveFailureChangesNothing)
 	EXPECT_EQ(0u, manager.alarms(editing).size());
 }
 
-TEST(RemoteAlarms, OldFileGetsPermanentIds)
+TEST(RemoteAlarms, AlarmsWithoutIdGetPermanentIds)
 {
-	const std::string file = "alarms-remote-old.xml";
-	std::ofstream(file) << "<alarms><alarm><unit></unit><hour>6</hour></alarm><alarm><hour>7</hour></alarm></alarms>";
+	const std::string file = "alarms-remote-ids.json";
+	std::ofstream(file) << R"({"alarms": [{"unit": "", "hour": 6}, {"hour": 7}]})";
 	WatchDogStub watchdog;
 	SystemClockStub clock;
 	std::vector<std::string> ids[2];
@@ -374,17 +374,17 @@ TEST_F(Remote, RadioAndLight)
 
 TEST(RemoteConfig, Settings)
 {
-	const std::string file = "settings-remote.xml";
-	std::ofstream(file) << "<settings></settings>";
+	const std::string file = "settings-remote.json";
+	std::ofstream(file) << "{}";
 	EXPECT_EQ(5577, App::Config(file).systemConfig().mRemotePort);
 	EXPECT_EQ("", App::Config(file).systemConfig().mRemotePassword);
 
-	std::ofstream(file) << "<settings><remote_port>6000</remote_port><remote_password>secret</remote_password></settings>";
+	std::ofstream(file) << R"({"remote_port": 6000, "remote_password": "secret"})";
 	EXPECT_EQ(6000, App::Config(file).systemConfig().mRemotePort);
 	EXPECT_EQ("secret", App::Config(file).systemConfig().mRemotePassword);
 
 	// A mistake may not stop the clock
-	std::ofstream(file) << "<settings><remote_port>abc</remote_port><remote_password></remote_password></settings>";
+	std::ofstream(file) << R"({"remote_port": "abc", "remote_password": 12})";
 	EXPECT_TRUE(App::Config(file).errorFree());
 	EXPECT_EQ(5577, App::Config(file).systemConfig().mRemotePort);
 	std::remove(file.c_str());

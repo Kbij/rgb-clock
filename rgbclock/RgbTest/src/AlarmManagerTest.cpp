@@ -15,6 +15,9 @@
 #include "lib/WatchdogFeederIf.h"
 #include "lib/SystemClockIf.h"
 #include <atomic>
+#include <cstdio>
+#include <fstream>
+#include <sstream>
 #include <thread>
 
 namespace
@@ -73,7 +76,7 @@ TEST(AlarmManager, Constructor)
 {
 	WatchDogStub watchdog;
 	SystemClockStub systemClock;
-	App::AlarmManager* manager = new App::AlarmManager("alarms.xml", {"unit1"}, watchdog, systemClock);
+	App::AlarmManager* manager = new App::AlarmManager("alarms.json", {"unit1"}, watchdog, systemClock);
 	delete manager;
 }
 
@@ -81,7 +84,7 @@ TEST(AlarmManager, WatchDogFeeding)
 {
 	WatchDogStub watchdog;
 	SystemClockStub systemClock;
-	App::AlarmManager* manager = new App::AlarmManager("alarms.xml", {"unit1"}, watchdog, systemClock);
+	App::AlarmManager* manager = new App::AlarmManager("alarms.json", {"unit1"}, watchdog, systemClock);
 	EXPECT_TRUE(watchdog.mPromised);
 	std::this_thread::sleep_for(std::chrono::seconds(5));
 
@@ -93,10 +96,10 @@ TEST(AlarmManager, WatchDogFeeding)
 
 TEST(AlarmManager, ReadingWritingAlarms)
 {
-	std::system("rm alarms.xml");
+	std::system("rm alarms.json");
 	WatchDogStub watchdog;
 	SystemClockStub systemClock;
-	App::AlarmManager* manager = new App::AlarmManager("alarms.xml", {"unit1"}, watchdog, systemClock);
+	App::AlarmManager* manager = new App::AlarmManager("alarms.json", {"unit1"}, watchdog, systemClock);
 	App::AlarmList* alarms = manager->editAlarms("testunit");
 	App::Alarm alarmWrite1;
 	alarmWrite1.mEnabled = true;
@@ -122,7 +125,7 @@ TEST(AlarmManager, ReadingWritingAlarms)
 	delete manager;
 
 	//Read the alarm
-	manager = new App::AlarmManager("alarms.xml", {"unit1"}, watchdog, systemClock);
+	manager = new App::AlarmManager("alarms.json", {"unit1"}, watchdog, systemClock);
 	alarms = manager->editAlarms("testunit");
 	EXPECT_EQ((size_t) 2, alarms->size());
 
@@ -145,24 +148,51 @@ TEST(AlarmManager, ReadingWritingAlarms)
 	EXPECT_EQ(35, alarmRead2.mVolume);
 
 	delete manager;
-//	std::system("rm alarms.xml");
+//	std::system("rm alarms.json");
 }
 
-TEST(AlarmManager, ReadOldFile)
+TEST(AlarmManager, InvalidFile)
 {
+	const std::string file = "alarms-invalid.json";
+	const std::string copy = file + ".invalid";
 	WatchDogStub watchdog;
 	SystemClockStub systemClock;
-	std::system("cp ../testfiles/alarms.xml .");
-	App::AlarmManager* manager = new App::AlarmManager("alarms.xml", {"Koen", "Heidi"}, watchdog, systemClock);
-	delete manager;
+	bool editing;
+
+	// The good alarms and fields stay, and the mistake can be corrected in the copy
+	const std::string wrongField = R"({"alarms": [{"id": "a", "hour": 6, "minute": 75, "days": ["mon", "sat"]}, 5, {"id": "b", "hour": 8}]})";
+	std::ofstream(file) << wrongField;
+	{
+		App::AlarmManager manager(file, {"unit1"}, watchdog, systemClock);
+		const App::AlarmList alarms = manager.alarms(editing);
+		ASSERT_EQ((size_t) 2, alarms.size());
+		EXPECT_EQ(6, alarms[0].mHour);
+		EXPECT_EQ(0, alarms[0].mMinutes);
+		EXPECT_EQ(0b1000010, alarms[0].mDays.to_ulong());
+		EXPECT_EQ(8, alarms[1].mHour);
+	}
+	std::stringstream kept;
+	kept << std::ifstream(copy).rdbuf();
+	EXPECT_EQ(wrongField, kept.str());
+
+	for (const std::string text : {"", "{}", R"({"alarms": [})", "<alarms></alarms>"})
+	{
+		std::remove(copy.c_str());
+		std::ofstream(file) << text;
+		App::AlarmManager manager(file, {"unit1"}, watchdog, systemClock);
+		EXPECT_EQ((size_t) 0, manager.alarms(editing).size()) << text;
+		EXPECT_TRUE(std::ifstream(copy).good()) << text;
+	}
+	std::remove(copy.c_str());
+	std::remove(file.c_str());
 }
 
 TEST(AlarmManager, ObserveOneTimeAlarmSmooth)
 {
-	std::system("rm alarms.xml");
+	std::system("rm alarms.json");
 	WatchDogStub watchdog;
 	SystemClockStub systemClock;
-	App::AlarmManager* manager = new App::AlarmManager("alarms.xml", {"unit1"}, watchdog, systemClock);
+	App::AlarmManager* manager = new App::AlarmManager("alarms.json", {"unit1"}, watchdog, systemClock);
 	AlarmObserverStub alarmObserver;
 	alarmObserver.mName = "testunit";
 	manager->registerAlarmObserver(&alarmObserver);
@@ -225,15 +255,15 @@ TEST(AlarmManager, ObserveOneTimeAlarmSmooth)
 	delete manager;
 
 	EXPECT_TRUE(watchdog.mTimesFeeded > 0);
-	std::system("rm alarms.xml");
+	std::system("rm alarms.json");
 }
 
 TEST(AlarmManager, ObserveOneTimeAlarmLoud)
 {
-	std::system("rm alarms.xml");
+	std::system("rm alarms.json");
 	WatchDogStub watchdog;
 	SystemClockStub systemClock;
-	App::AlarmManager* manager = new App::AlarmManager("alarms.xml", {"unit1"}, watchdog, systemClock);
+	App::AlarmManager* manager = new App::AlarmManager("alarms.json", {"unit1"}, watchdog, systemClock);
 	AlarmObserverStub alarmObserver;
 	alarmObserver.mName = "testunit";
 	manager->registerAlarmObserver(&alarmObserver);
@@ -296,16 +326,16 @@ TEST(AlarmManager, ObserveOneTimeAlarmLoud)
 	delete manager;
 
 	EXPECT_TRUE(watchdog.mTimesFeeded > 0);
-	std::system("rm alarms.xml");
+	std::system("rm alarms.json");
 }
 
 
 TEST(AlarmManager, ObserveDailyAlarm)
 {
-	std::system("rm alarms.xml");
+	std::system("rm alarms.json");
 	WatchDogStub watchdog;
 	SystemClockStub systemClock;
-	App::AlarmManager* manager = new App::AlarmManager("alarms.xml", {"unit1"}, watchdog, systemClock);
+	App::AlarmManager* manager = new App::AlarmManager("alarms.json", {"unit1"}, watchdog, systemClock);
 	AlarmObserverStub alarmObserver;
 	alarmObserver.mName = "testunit";
 	manager->registerAlarmObserver(&alarmObserver);
@@ -376,15 +406,15 @@ TEST(AlarmManager, ObserveDailyAlarm)
 	delete manager;
 	EXPECT_TRUE(watchdog.mTimesFeeded > 0);
 
-	std::system("rm alarms.xml");
+	std::system("rm alarms.json");
 }
 
 TEST(AlarmManager, MixedAlarms)
 {
-	std::system("rm alarms.xml");
+	std::system("rm alarms.json");
 	WatchDogStub watchdog;
 	SystemClockStub systemClock;
-	App::AlarmManager* manager = new App::AlarmManager("alarms.xml", {"unit1"}, watchdog, systemClock);
+	App::AlarmManager* manager = new App::AlarmManager("alarms.json", {"unit1"}, watchdog, systemClock);
 	AlarmObserverStub alarmObserverUnit1;
 	alarmObserverUnit1.mName = "unit1";
 	manager->registerAlarmObserver(&alarmObserverUnit1);
@@ -469,7 +499,7 @@ TEST(AlarmManager, MixedAlarms)
 	delete manager;
 	EXPECT_TRUE(watchdog.mTimesFeeded > 0);
 
-	std::system("rm alarms.xml");
+	std::system("rm alarms.json");
 }
 
 // Snooze and off must work while a (other) unit is editing the alarms
@@ -477,7 +507,7 @@ TEST(AlarmManager, SnoozeAndOffWhileEditing)
 {
 	WatchDogStub watchdog;
 	SystemClockStub systemClock;
-	App::AlarmManager manager("alarms-editing.xml", {"unit1", "unit2"}, watchdog, systemClock);
+	App::AlarmManager manager("alarms-editing.json", {"unit1", "unit2"}, watchdog, systemClock);
 	AlarmObserverStub alarmObserver;
 	alarmObserver.mName = "unit1";
 	manager.registerAlarmObserver(&alarmObserver);
@@ -498,7 +528,7 @@ TEST(AlarmManager, AlarmsInEditDoesNotClaim)
 {
 	WatchDogStub watchdog;
 	SystemClockStub systemClock;
-	App::AlarmManager manager("alarms-claim.xml", {"unit1", "unit2"}, watchdog, systemClock);
+	App::AlarmManager manager("alarms-claim.json", {"unit1", "unit2"}, watchdog, systemClock);
 
 	EXPECT_EQ(nullptr, manager.alarmsInEdit("unit1"));
 	ASSERT_NE(nullptr, manager.editAlarms("unit1"));
@@ -510,5 +540,5 @@ TEST(AlarmManager, AlarmsInEditDoesNotClaim)
 	EXPECT_EQ(nullptr, manager.alarmsInEdit("unit1"));
 	EXPECT_NE(nullptr, manager.editAlarms("unit2"));
 	manager.saveAlarms("unit2");
-	std::system("rm alarms-claim.xml");
+	std::system("rm alarms-claim.json");
 }

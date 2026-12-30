@@ -37,8 +37,8 @@ DEFINE_bool(daemon, false, "Run rgbclock as Daemon");
 DEFINE_string(pidfile,"","Pid file when running as Daemon");
 DEFINE_bool(i2cstatistics, false, "Print I2C statistics");
 DEFINE_bool(disablewatchdog, false, "Disable the watchdog");
-DEFINE_string(configfile,"settings.xml","XML file containing the addresses of all IC's");
-DEFINE_string(alarmfile,"alarms.xml","XML file containing the definition of alarms");
+DEFINE_string(configfile,"settings.json","JSON file containing the addresses of all IC's");
+DEFINE_string(alarmfile,"alarms.json","JSON file containing the definition of alarms");
 DEFINE_bool(dabscan, false, "Perform DAB Scan");
 DEFINE_string(rootfolder, ".", "Root folder for DAB images");
 
@@ -198,7 +198,7 @@ int main (int argc, char* argv[])
 			google::InitGoogleLogging("RGBClock");
     		Hardware::I2C i2c;
 
-			// Create the config object; load the XML file with the settings
+			// Create the config object; load the JSON file with the settings
 			App::Config config(FLAGS_configfile);
 			if (!config.errorFree())
 			{
@@ -235,7 +235,7 @@ int main (int argc, char* argv[])
 		LOG(INFO) << "Version: " << RGBCLOCK_VERSION;
 		LOG(INFO) << "=================================";
 
-		// Create the config object; load the XML file with the settings
+		// Create the config object; load the JSON file with the settings
 		App::Config config(FLAGS_configfile);
 		if (!config.errorFree())
 		{

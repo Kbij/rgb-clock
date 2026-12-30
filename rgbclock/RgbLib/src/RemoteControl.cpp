@@ -3,6 +3,7 @@
  */
 
 #include "RemoteControl.h"
+#include "AlarmJson.h"
 #include "AlarmManager.h"
 #include "UnitRegistry.h"
 #include "lib/ClockDisplay.h"
@@ -17,7 +18,6 @@ namespace
 {
 const size_t MAX_ALARMS = 50;
 const size_t MAX_ID_LENGTH = 64;
-const char* const DAYS[7] = {"sun", "mon", "tue", "wed", "thu", "fri", "sat"}; // Same order as DayOfWeek
 
 struct RemoteError
 {
@@ -78,48 +78,24 @@ std::string idArgument(const Json::Value& args)
 	return id;
 }
 
-std::string typeToString(App::AlarmType type)
-{
-	switch (type)
-	{
-		case App::AlarmType::Daily: return "weekly";
-		case App::AlarmType::OnTimeSmooth: return "once_smooth";
-		case App::AlarmType::OnTimeLoud: return "once_loud";
-	}
-	return "";
-}
-
 App::AlarmType typeArgument(const Json::Value& args)
 {
-	const std::string type = stringArgument(args, "type");
-	for (const auto value : {App::AlarmType::Daily, App::AlarmType::OnTimeSmooth, App::AlarmType::OnTimeLoud})
+	App::AlarmType type;
+	if (!App::alarmTypeFromJson(argument(args, "type"), type))
 	{
-		if (type == typeToString(value))
-		{
-			return value;
-		}
+		throw RemoteError{"invalid_argument", "'type' must be weekly, once_smooth or once_loud"};
 	}
-	throw RemoteError{"invalid_argument", "'type' must be weekly, once_smooth or once_loud"};
+	return type;
 }
 
 std::bitset<7> daysArgument(const Json::Value& args)
 {
-	const Json::Value& days = argument(args, "days");
-	if (!days.isArray())
+	std::bitset<7> days;
+	if (!App::alarmDaysFromJson(argument(args, "days"), days))
 	{
-		throw RemoteError{"invalid_argument", "'days' must be an array"};
+		throw RemoteError{"invalid_argument", "'days' must be an array with only sun, mon, tue, wed, thu, fri and sat"};
 	}
-	std::bitset<7> result;
-	for (const auto& day : days)
-	{
-		const auto found = std::find_if(std::begin(DAYS), std::end(DAYS), [&day](const char* name) { return day.isString() && (day.asString() == name); });
-		if (found == std::end(DAYS))
-		{
-			throw RemoteError{"invalid_argument", "'days' may only contain sun, mon, tue, wed, thu, fri and sat"};
-		}
-		result.set(found - std::begin(DAYS));
-	}
-	return result;
+	return days;
 }
 
 // Only changes the fields that are present
@@ -146,24 +122,6 @@ void applyAlarm(const Json::Value& args, const std::vector<std::string>& units, 
 	{
 		alarm.mSignalled = false;
 	}
-}
-
-Json::Value alarmToJson(const App::Alarm& alarm)
-{
-	Json::Value result;
-	result["id"] = alarm.mId;
-	result["enabled"] = alarm.mEnabled;
-	result["unit"] = alarm.mUnit;
-	result["hour"] = alarm.mHour;
-	result["minute"] = alarm.mMinutes;
-	result["type"] = typeToString(alarm.mAlarmType);
-	result["volume"] = alarm.mVolume;
-	result["days"] = Json::Value(Json::arrayValue); // Also present when there are no days
-	for (size_t i = 0; i < alarm.mDays.size(); ++i)
-	{
-		if (alarm.mDays[i]) result["days"].append(DAYS[i]);
-	}
-	return result;
 }
 
 std::string clockStateToString(App::ClockState state)
@@ -224,7 +182,7 @@ Json::Value createState(App::AlarmManager& alarmManager, App::UnitRegistry& regi
 	result["alarms"] = Json::Value(Json::arrayValue);
 	for (const auto& alarm : alarmManager.alarms(editing))
 	{
-		result["alarms"].append(alarmToJson(alarm));
+		result["alarms"].append(App::alarmToJson(alarm));
 	}
 	result["alarmsLocked"] = editing;
 

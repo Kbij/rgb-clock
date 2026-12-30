@@ -6,13 +6,13 @@
  */
 
 #include "AlarmManager.h"
+#include "AlarmJson.h"
 #include "AlarmObserverIf.h"
 #include "lib/SystemClockIf.h"
 
 #include "Config.h"
+#include "lib/JsonText.h"
 #include "lib/WatchDogIf.h"
-
-#include "tinyxml2.h"
 
 #include <glog/logging.h>
 #include <gflags/gflags.h>
@@ -240,87 +240,49 @@ bool fileExists(std::string fileName)
    return infile.good();
 }
 
+// The next save replaces the alarm file: keep a copy, to be able to correct a mistake
+void keepInvalidFile(const std::string& fileName)
+{
+	const std::string copy = fileName + ".invalid";
+	std::ofstream(copy) << std::ifstream(fileName).rdbuf();
+	LOG(ERROR) << "Errors in the alarm file, a copy is in " << copy;
+}
+
 void AlarmManager::loadAlarms()
 {
 	if (fileExists(mAlarmFile))
 	{
 		LOG(INFO) << "Reading Alarm file: " << mAlarmFile;
-		tinyxml2::XMLDocument alarmsXML;
-		tinyxml2::XMLError eResult = alarmsXML.LoadFile(mAlarmFile.c_str());
-		if (eResult != tinyxml2::XML_SUCCESS)
+		Json::Value file;
+		std::string error;
+		if (!Hardware::readJsonFile(mAlarmFile, file, error) || !file["alarms"].isArray())
 		{
-			LOG(ERROR) << "Error reading alarm xml: " << eResult;
+			LOG(ERROR) << "Error reading alarm file: " << (error.empty() ? "'alarms' is not a list" : error);
+			keepInvalidFile(mAlarmFile);
 			return;
 		}
 
-		tinyxml2::XMLElement* alarms = alarmsXML.FirstChildElement("alarms");
-		if (alarms == nullptr)
+		std::lock_guard<std::mutex> lk_guard2(mAlarmsMutex);
+		mAlarmList.clear();
+		bool valid = true;
+		for (const auto& json : file["alarms"])
 		{
-			LOG(ERROR) << "Alarms not found";
-			return;
-		}
-    	std::lock_guard<std::mutex> lk_guard2(mAlarmsMutex);
-    	mAlarmList.clear();
-		for (tinyxml2::XMLElement* alarm = alarms->FirstChildElement("alarm"); alarm != NULL; alarm = alarm->NextSiblingElement())
-		{
-			Alarm alarmSettings;
-			tinyxml2::XMLElement* idElement = alarm->FirstChildElement("id");
-			if ( idElement != nullptr && idElement->GetText() != nullptr )
+			Alarm alarm;
+			if (!alarmFromJson(json, alarm))
 			{
-				alarmSettings.mId = idElement->GetText();
+				LOG(ERROR) << "Invalid alarm: " << Hardware::jsonToText(json);
+				valid = false;
+				if (!json.isObject()) continue;
 			}
-
-			tinyxml2::XMLElement* enabledElement = alarm->FirstChildElement("enabled");
-        	if ( enabledElement != nullptr && enabledElement->GetText() != nullptr )
-        	{
-        		alarmSettings.mEnabled = std::stoi(enabledElement->GetText());
-        	}
-
-        	tinyxml2::XMLElement *unitElement = alarm->FirstChildElement("unit");
-        	if ( (unitElement != nullptr) && (unitElement->GetText() != nullptr) )
-        	{
-        		alarmSettings.mUnit = unitElement->GetText();// Do not throw when no text is filled in
-        	}
-
-        	tinyxml2::XMLElement *hourElement = alarm->FirstChildElement("hour");
-        	if ( hourElement != nullptr && hourElement->GetText() != nullptr )
-        	{
-        		alarmSettings.mHour = std::stoi(hourElement->GetText());
-        	}
-
-        	tinyxml2::XMLElement *minutesElement = alarm->FirstChildElement("minutes");
-        	if ( minutesElement != nullptr && minutesElement->GetText() != nullptr )
-        	{
-        		alarmSettings.mMinutes = std::stoi(minutesElement->GetText());
-        	}
-
-        	tinyxml2::XMLElement *typeElement = alarm->FirstChildElement("type");
-
-        	if (typeElement != nullptr )
-        	{
-        		std::string readValue(typeElement->GetText());
-        		if (readValue.compare("D") == 0) alarmSettings.mAlarmType = AlarmType::Daily;
-        		if (readValue.compare("L") == 0) alarmSettings.mAlarmType = AlarmType::OnTimeLoud;
-        		if (readValue.compare("E") == 0) alarmSettings.mAlarmType = AlarmType::OnTimeSmooth;
-        	}
-
-        	tinyxml2::XMLElement *volumeElement = alarm->FirstChildElement("volume");
-        	if ( volumeElement != nullptr )
-        	{
-        		alarmSettings.mVolume = std::stoi(volumeElement->GetText());
-        	}
-
-        	tinyxml2::XMLElement *daysElement = alarm->FirstChildElement("days");
-        	if ( daysElement != nullptr )
-        	{
-        		alarmSettings.mDays = std::bitset<7>(daysElement->GetText());
-        	}
-
-        	LOG(INFO) << "Alarm loaded: " << alarmSettings.to_string_long();
-        	mAlarmList.push_back(alarmSettings);
+			LOG(INFO) << "Alarm loaded: " << alarm.to_string_long();
+			mAlarmList.push_back(alarm);
+		}
+		if (!valid)
+		{
+			keepInvalidFile(mAlarmFile);
 		}
 
-		// Alarms from an older version: save the ids, they may not change at each start
+		// Alarms without id, for example added by hand: save the ids, they may not change at each start
 		if (completeIds())
 		{
 			saveAlarms();
@@ -336,50 +298,13 @@ void AlarmManager::loadAlarms()
 
 bool AlarmManager::saveAlarms()
 {
-	tinyxml2::XMLDocument xmlDoc;
-	tinyxml2::XMLDeclaration* decl = xmlDoc.NewDeclaration();
-	xmlDoc.InsertFirstChild(decl);
-
-	tinyxml2::XMLNode* alarms = xmlDoc.NewElement("alarms");
-	xmlDoc.LinkEndChild(alarms);
-
+	Json::Value json;
+	json["alarms"] = Json::Value(Json::arrayValue);
 	for (const auto& alarm: mAlarmList)
 	{
-		tinyxml2::XMLNode* alarmElement = xmlDoc.NewElement("alarm");
-		alarms->InsertEndChild( alarmElement );
-
-		tinyxml2::XMLElement* idElement = xmlDoc.NewElement("id");
-		idElement->SetText(alarm.mId.c_str());
-		alarmElement->InsertEndChild(idElement);
-
-		tinyxml2::XMLElement* enabledElement = xmlDoc.NewElement("enabled");
-		enabledElement->SetText(std::to_string(alarm.mEnabled).c_str());
-		alarmElement->InsertEndChild(enabledElement);
-
-		tinyxml2::XMLElement* unitElement = xmlDoc.NewElement("unit");
-		unitElement->SetText(alarm.mUnit.c_str());
-		alarmElement->InsertEndChild(unitElement);
-
-		tinyxml2::XMLElement* hourElement = xmlDoc.NewElement("hour");
-		hourElement->SetText(std::to_string(alarm.mHour).c_str());
-		alarmElement->InsertEndChild(hourElement);
-
-		tinyxml2::XMLElement* minutesElement = xmlDoc.NewElement("minutes");
-		minutesElement->SetText(std::to_string(alarm.mMinutes).c_str());
-		alarmElement->InsertEndChild(minutesElement);
-
-		tinyxml2::XMLElement* typeElement = xmlDoc.NewElement("type");
-		typeElement->SetText(alarm.typeString().c_str());
-		alarmElement->InsertEndChild(typeElement);
-
-		tinyxml2::XMLElement* daysElement = xmlDoc.NewElement("days");
-		daysElement->SetText(alarm.mDays.to_string().c_str());
-		alarmElement->InsertEndChild(daysElement);
-
-		tinyxml2::XMLElement* volumeElement = xmlDoc.NewElement("volume");
-		volumeElement->SetText(std::to_string(alarm.mVolume).c_str());
-		alarmElement->InsertEndChild(volumeElement);
+		json["alarms"].append(alarmToJson(alarm));
 	}
+	const std::string text = Hardware::jsonToFileText(json);
 
 	// Replace the file in one step: a power failure may not leave a half file, that would lose all alarms
 	const std::string newFile = mAlarmFile + ".new";
@@ -387,7 +312,7 @@ bool AlarmManager::saveAlarms()
 	bool success = file != nullptr;
 	if (file)
 	{
-		success = xmlDoc.SaveFile(file) == tinyxml2::XML_SUCCESS;
+		success = fwrite(text.data(), 1, text.size(), file) == text.size();
 		success = (fflush(file) == 0) && success;
 		success = (fsync(fileno(file)) == 0) && success;
 		success = (fclose(file) == 0) && success;

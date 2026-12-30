@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test client for the RgbClock remote control, see REMOTE_PROTOCOL.md.
 
-  export RGBCLOCK_PASSWORD='...'            (remote_password in settings.xml)
+  export RGBCLOCK_PASSWORD='...'            (remote_password in settings.json)
   ./remote_client.py 192.168.1.20 state
   ./remote_client.py 192.168.1.20 watch     (keeps running, connects again when needed)
   ./remote_client.py 192.168.1.20 send radio.set '{"unit": "Koen", "on": true, "volume": 20}'

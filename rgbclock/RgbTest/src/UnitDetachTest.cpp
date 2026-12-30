@@ -163,7 +163,7 @@ TEST(UnitDetach, RemoveUnitDuringAlarm)
 	Hardware::RTC rtc(bus, 0x68);
 	Hardware::MainboardControl mainboard(bus, 1, 0x20, false);
 	Hardware::SystemClock clock;
-	App::AlarmManager alarmManager("alarms-detach.xml", {"unit1"}, mainboard, clock);
+	App::AlarmManager alarmManager("alarms-detach.json", {"unit1"}, mainboard, clock);
 	Hardware::DABReceiver receiver(nullptr, nullptr, 0, 0, 0);
 	App::SystemConfig systemConfig;
 	App::UnitConfig unitConfig;
@@ -183,7 +183,7 @@ TEST(UnitDetach, RemoveUnitInEditMode)
 	Hardware::RTC rtc(bus, 0x68);
 	Hardware::MainboardControl mainboard(bus, 1, 0x20, false);
 	Hardware::SystemClock clock;
-	App::AlarmManager alarmManager("alarms-detach-edit.xml", {"unit1"}, mainboard, clock);
+	App::AlarmManager alarmManager("alarms-detach-edit.json", {"unit1"}, mainboard, clock);
 	Hardware::DABReceiver receiver(nullptr, nullptr, 0, 0, 0);
 	App::SystemConfig systemConfig;
 	App::UnitConfig unitConfig;
@@ -198,7 +198,7 @@ TEST(UnitDetach, RemoveUnitInEditMode)
 	}
 	EXPECT_EQ(nullptr, alarmManager.alarmsInEdit("unit1"));
 	EXPECT_NE(nullptr, alarmManager.editAlarms("unit2"));
-	std::system("rm -f alarms-detach-edit.xml");
+	std::system("rm -f alarms-detach-edit.json");
 }
 
 #endif

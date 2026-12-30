@@ -16,18 +16,18 @@
 TEST(Config, Constructor)
 {
 
-	App::Config* config = new App::Config("settingsFile.xml");
+	App::Config* config = new App::Config("settingsFile.json");
 	delete config;
 }
 
 TEST(Config, ReadConfig)
 {
 	//Write the file
-    std::ofstream configFile("settingsFile.xml");
+    std::ofstream configFile("settingsFile.json");
     configFile << CONFIG;
     configFile.close();
 
-	App::Config* config = new App::Config("settingsFile.xml");
+	App::Config* config = new App::Config("settingsFile.json");
 	std::map<std::string, App::UnitConfig> unitConfig = config->configuredUnits();
 	EXPECT_EQ((size_t) 2, unitConfig.size());
 	EXPECT_EQ(65, unitConfig["Unit1"].mLight);
@@ -39,4 +39,17 @@ TEST(Config, ReadConfig)
 
 	EXPECT_TRUE(config->errorFree());
 	delete config;
+}
+
+TEST(Config, InvalidFile)
+{
+	const std::string file = "settings-invalid.json";
+	for (const std::string text : {"", "[]", "<settings></settings>", R"({"hw_revision": 2,})", R"({"rtc_addr": "104"})", R"({"rtc_addr": 256})",
+		R"({"clockunits": {}})", R"({"clockunits": [{"light_addr": 65}]})"})
+	{
+		std::ofstream(file) << text;
+		EXPECT_FALSE(App::Config(file).errorFree()) << text;
+	}
+	std::remove(file.c_str());
+	EXPECT_FALSE(App::Config(file).errorFree());
 }

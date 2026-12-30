@@ -11,6 +11,9 @@
 #
 # Kopieren gebeurt terwijl de klok nog loopt; ze staat maar even stil. De vorige versie blijft staan als
 # RgbClock.previous, en komt vanzelf terug als de nieuwe niet start.
+#
+# Oudere versies lezen settings.xml en alarms.xml, nieuwere settings.json en alarms.json. Zet de JSON-bestanden
+# eerst op de Pi, naast de XML-bestanden. Dit script past -configfile en -alarmfile in de service aan bij de versie die start.
 
 set -euo pipefail
 
@@ -28,7 +31,7 @@ for arg in "$@"; do
 	case $arg in
 		--no-build) build=no ;;
 		--rollback) mode=rollback; build=no ;;
-		-h|--help) sed -n '3,14s/^# \{0,1\}//p' "$0"; exit 0 ;;
+		-h|--help) sed -n '3,17s/^# \{0,1\}//p' "$0"; exit 0 ;;
 		-*) die "onbekende optie '$arg'" ;;
 		*) target=$arg ;;
 	esac
@@ -58,6 +61,14 @@ fi
 # Draait op de Pi als root
 installer=$(cat <<'EOF'
 path=$1 service=$2 mode=$3
+units=$(systemctl show -p FragmentPath -p DropInPaths "$service" | cut -d= -f2-)
+file_options='((config|alarm)file[= ]*[^ ]*)[.](xml|json)'
+format() { # Welke bestanden leest deze versie?
+	if "$1" --helpfull 2>/dev/null | grep -q 'settings[.]json'; then echo json; else echo xml; fi
+}
+use_format() {
+	sed -i -E "s/$file_options/\\1.$1/g" $units && systemctl daemon-reload
+}
 running() { # Moet blijven draaien: bij een fout in de instellingen stopt het programma meteen weer
 	systemctl start "$service" || return 1
 	for i in 1 2 3 4 5 6 7 8 9 10; do
@@ -69,11 +80,23 @@ if [ "$mode" = rollback ]; then
 	[ -f "$path.previous" ] || { echo "Er is geen vorige versie"; exit 1; }
 	cp -p "$path.previous" "$path.new" || exit 1
 fi
+grep -qE "$file_options" $units || { echo "Geen -configfile en -alarmfile gevonden in de service: $units"; rm -f "$path.new"; exit 1; }
+new_format=$(format "$path.new")
+if [ "$new_format" = json ]; then
+	# Zonder deze controle zou de klok zonder alarmen kunnen starten
+	for file in $(grep -ohE "$file_options" $units | sed -E 's/^[a-z]*[= ]*//; s/[.](xml|json)$//' | sort -u); do
+		if [ -f "$file.xml" ] && [ ! -f "$file.json" ]; then
+			echo "$file.json ontbreekt, en $file.xml bestaat wel. Er is niets gewijzigd."
+			rm -f "$path.new"
+			exit 1
+		fi
+	done
+fi
 if [ -f "$path" ]; then
 	cp -p "$path" "$path.old" || exit 1
 fi
 systemctl stop "$service" || { echo "Service $service kan niet stoppen"; rm -f "$path.old"; systemctl start "$service"; exit 1; }
-mv -f "$path.new" "$path" && sync
+mv -f "$path.new" "$path" && use_format "$new_format" && sync
 if running; then
 	[ ! -f "$path.old" ] || mv -f "$path.old" "$path.previous"
 	echo "Service $service draait"
@@ -83,7 +106,7 @@ echo "De nieuwe versie start niet:"
 systemctl status "$service" --no-pager 2>&1 | tail -n 15
 [ -f "$path.old" ] || exit 1
 systemctl stop "$service"
-mv -f "$path.old" "$path" && sync
+mv -f "$path.old" "$path" && use_format "$(format "$path")" && sync
 if running; then echo "De vorige versie draait weer"; else echo "OPGELET: ook de vorige versie start niet"; fi
 exit 1
 EOF

@@ -77,7 +77,7 @@ private:
 	std::map<std::string, UnitConfig> mConfiguredUnits;
 	SystemConfig mSystemConfig;
 
-	void loadXML();
+	void load();
 };
 
 } /* namespace App */

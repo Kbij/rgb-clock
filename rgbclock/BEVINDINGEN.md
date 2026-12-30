@@ -178,7 +178,7 @@ De build van `master` is nog niet geprobeerd. Dit valt op in de scripts:
 | CMake 4 weigert de oude `cmake_minimum_required`; gebruik CMake 3.x of pas de versie aan | [CMakeLists.txt:1](CMakeLists.txt#L1) |
 | Geen CMake-bestand definieert `HOSTBUILD`, dus ook de x86-build opent de echte I2C-bus | [I2C.cpp:46](RgbLib/src/lib/I2C.cpp#L46) |
 
-Bibliotheken die het script ophaalt: gflags 2.2.2, glog 0.4.0, googletest 1.10.0 en tinyxml2 8.0.0.
+Bibliotheken die het script ophaalt: gflags 2.2.2, glog 0.4.0, googletest 1.10.0 en jsoncpp 1.9.6.
 
 ### Stappen
 
@@ -189,7 +189,7 @@ Bibliotheken die het script ophaalt: gflags 2.2.2, glog 0.4.0, googletest 1.10.0
 5. Eerst de x86-build en `RgbTest` laten slagen, daarna de ARM-build.
 6. Een back-up maken van het programma op de Pi en deze versie daar testen, als vertrekpunt voor de verdere fixes. Test zeker: alarm, snooze, uit, en daarna een nieuw alarm met geluid.
 
-`settings.xml` en de map `firmware` (DAB-images) staan niet in deze projectmap. Neem ze over van het toestel.
+`settings.json` en de map `firmware` (DAB-images) staan niet in deze projectmap. Neem ze over van het toestel.
 
 ## 6. Volgorde van de fixes
 

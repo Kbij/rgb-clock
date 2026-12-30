@@ -1,0 +1,28 @@
+{
+  "alarms": [
+    {
+      "enabled": true,
+      "unit": "",
+      "hour": 6,
+      "minute": 59,
+      "type": "weekly",
+      "days": [
+        "mon",
+        "tue",
+        "wed",
+        "thu",
+        "fri"
+      ],
+      "volume": 50
+    },
+    {
+      "enabled": false,
+      "unit": "",
+      "hour": 6,
+      "minute": 45,
+      "type": "weekly",
+      "days": [],
+      "volume": 40
+    }
+  ]
+}
