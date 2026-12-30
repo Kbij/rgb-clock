@@ -14,6 +14,8 @@
 #include "LCDBacklight.h"
 #include "Radio.h"
 #include <string>
+#include <vector>
+#include <chrono>
 #include <time.h>
 #include <mutex>
 #include <memory>
@@ -122,7 +124,8 @@ private:
     std::atomic_bool mRadioOn;
     std::string mRDSStationName;
     std::string mRDSText;
-    int mRDSTextPos;
+    std::vector<std::string> mRDSPages;
+    std::chrono::steady_clock::time_point mRDSStart; // When the first page appeared
     int mReceiveLevel;
     int mVolume;
     const std::string mUnitName;

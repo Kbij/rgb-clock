@@ -16,6 +16,7 @@
 #include <set>
 #include <memory>
 #include <vector>
+#include <string>
 
 namespace Hardware
 {
@@ -55,6 +56,7 @@ private:
 	void stopReadThread();
 	void readThread();
 
+	std::string findStationLabel(); // Empty when not (yet) known
 	void notifyObservers();
 
 	Si4684* mSiChip;

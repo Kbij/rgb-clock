@@ -297,6 +297,12 @@ void LCDisplay::rawVLine(uint8_t col, uint8_t row1, uint8_t row2, bool set)
 }
 void LCDisplay::rawGraphicChar(uint8_t col, uint8_t row, uint8_t character, FontType font)
 {
+	// The fonts only contain ASCII, the radio can send anything
+	if ((character < ' ') || (character > '~'))
+	{
+		character = '?';
+	}
+
 	// (1 +32 *4) = number of bytes per char
 	// +1 : fist byte
 	div_t divresultW = div(mFontMap[font].mHeight, 8);
@@ -364,6 +370,10 @@ void LCDisplay::refresh()
 			return;
 		}
 		mSentRam[row] = mGraphicRam[row];
+
+		// The bus mutex is not fair: without a pause between the messages, the keyboards
+		// have to wait for the whole refresh and can miss a short touch
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
 
 	mSentValid = true;

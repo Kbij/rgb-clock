@@ -8,9 +8,12 @@
 #include "gtest/gtest.h"
 #include "lib/I2C.h"
 #include "lib/LCDisplay.h"
+#include "lib/TextPages.h"
 #include <gflags/gflags.h>
 #include <array>
 #include <iostream>
+#include <string>
+#include <vector>
 #ifndef OLD_DISPLAY
 DECLARE_bool(lcdburst);
 #endif
@@ -180,6 +183,27 @@ TEST(LCDisplay, RecoversFromFailedMessages)
 			ASSERT_EQ(reference.mRam, simulator.mRam) << "failAfter " << failAfter << ", failCount " << failCount;
 		}
 	}
+}
+TEST(LCDisplay, UnknownCharactersAreReplaced)
+{
+	DisplaySimulator unknown, question;
+	Hardware::LCDisplay displayUnknown(unknown, 0x20), displayQuestion(question, 0x20);
+	displayUnknown.writeGraphicText(0, 24, "\xE9\x01\xFF", Hardware::FontType::Terminal8);
+	displayQuestion.writeGraphicText(0, 24, "???", Hardware::FontType::Terminal8);
+	displayUnknown.refresh();
+	displayQuestion.refresh();
+	EXPECT_EQ(question.mRam, unknown.mRam);
+}
+
+TEST(TextPages, SplitsBetweenWords)
+{
+	using Pages = std::vector<std::string>;
+	EXPECT_EQ(Pages({""}), Hardware::splitPages("", 10));
+	EXPECT_EQ(Pages({""}), Hardware::splitPages("     ", 10));
+	EXPECT_EQ(Pages({"0123456789"}), Hardware::splitPages("0123456789    ", 10));
+	EXPECT_EQ(Pages({"Arctic", "Monkeys -", "Do I Wanna", "Know?"}), Hardware::splitPages("Arctic Monkeys - Do I Wanna Know?", 10));
+	EXPECT_EQ(Pages({"see", "www.statio", "n.be now"}), Hardware::splitPages("see www.station.be now", 10));
+	EXPECT_EQ(Pages({"0123456789", "0123456789"}), Hardware::splitPages("01234567890123456789", 10));
 }
 #endif
 

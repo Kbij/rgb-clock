@@ -8,6 +8,7 @@
 #include "Si4684.h"
 #include "RadioObserverIf.h"
 #include "MainboardControl.h"
+#include "RadioText.h"
 #include <iostream>
 #include <chrono>
 #include <thread>
@@ -16,6 +17,11 @@
 #include <pthread.h>
 #include <iostream>
 #include <ostream>
+
+namespace
+{
+const int MAX_LABEL_ATTEMPTS = 20; // One each 500 ms
+}
 
 namespace Hardware
 {
@@ -189,6 +195,9 @@ void DABReceiver::stopReadThread()
 void DABReceiver::readThread()
 {
 	pthread_setname_np(pthread_self(), "DAB Receiver");
+	std::string stationLabel;
+	int labelAttempts = 0;
+	bool serviceStarted = false;
 	mDABInfo.StationName = "Tune...";
 	mDABInfo.Info = "Set Frequency";
 	notifyObservers();
@@ -203,6 +212,7 @@ void DABReceiver::readThread()
 
 			if (mSiChip->startService(mServiceId, mComponentId))
 			{
+				serviceStarted = true;
 				//Clear he display after tune complete
 				mDABInfo.StationName = "";
 				mDABInfo.Info = "";
@@ -234,23 +244,26 @@ void DABReceiver::readThread()
 			{
 				auto serviceData = mSiChip->getServiceData();
 				
-				if (serviceData.mPayload.size() > 4)
+				std::string text;
+				if (decodeRadioText(serviceData.mPayload, serviceData.BYTE_COUNT, text))
 				{
-					std::lock_guard<std::recursive_mutex> lk_guard(mReceiverMutex);
-					if (serviceData.mPayload[0] == 0x00)
-					{
-						std::string text = std::string(serviceData.mPayload.begin() + 2, serviceData.mPayload.begin() + serviceData.BYTE_COUNT - 1);
-						mDABInfo.StationName = text;
-						VLOG(1) << "Station: " << text;
-						notifyObservers();
-					}
-					if (serviceData.mPayload[0] == 0x80)
-					{
-						std::string text = std::string(serviceData.mPayload.begin() + 2, serviceData.mPayload.begin() + serviceData.BYTE_COUNT - 1);
-						mDABInfo.Info = text;
-						VLOG(1) << "Info: " << text;
-						notifyObservers();
-					}	
+					VLOG(1) << "Info: " << text << " (prefix: " << std::hex << (int) serviceData.mPayload[0] << " " << (int) serviceData.mPayload[1] << std::dec << ")";
+					mDABInfo.Info = text.empty() ? stationLabel : text;
+					notifyObservers();
+				}
+			}
+
+			// The list of services can arrive later than the audio
+			if (serviceStarted && stationLabel.empty() && (labelAttempts < MAX_LABEL_ATTEMPTS))
+			{
+				++labelAttempts;
+				stationLabel = findStationLabel();
+				if (!stationLabel.empty())
+				{
+					VLOG(1) << "Station: " << stationLabel;
+					mDABInfo.StationName = stationLabel;
+					if (mDABInfo.Info.empty()) mDABInfo.Info = stationLabel; // Until the first text arrives
+					notifyObservers();
 				}
 			}
 
@@ -260,6 +273,19 @@ void DABReceiver::readThread()
     }
 
 	if (mSiChip) mSiChip->stopService(mServiceId, mComponentId);
+}
+
+std::string DABReceiver::findStationLabel()
+{
+	const auto services = mSiChip->getServices();
+	for (const auto& service : services.mServices)
+	{
+		if (service.ServiceId == mServiceId)
+		{
+			return dabToAscii(service.Label, CHARSET_EBU_LATIN);
+		}
+	}
+	return "";
 }
 
 void DABReceiver::notifyObservers()

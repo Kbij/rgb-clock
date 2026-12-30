@@ -28,14 +28,14 @@ public:
 
 // trim from start (in place)
 static inline void ltrim(std::string &s) {
-    s.erase(s.begin(), std::find_if(s.begin(), s.end(), [](int ch) {
+    s.erase(s.begin(), std::find_if(s.begin(), s.end(), [](unsigned char ch) {
         return !std::isspace(ch);
     }));
 }
 
 // trim from end (in place)
 static inline void rtrim(std::string &s) {
-    s.erase(std::find_if(s.rbegin(), s.rend(), [](int ch) {
+    s.erase(std::find_if(s.rbegin(), s.rend(), [](unsigned char ch) {
         return !std::isspace(ch);
     }).base(), s.end());
 }
@@ -82,7 +82,7 @@ private:
     void parse(const std::vector<uint8_t>& data)
     {
         if (data.size() > 0x05) SIZE = (data[0x05] << 8) + data[0x04];
-        if (data.size() > SIZE)
+        if ((data.size() > SIZE) && (data.size() > 0x08))
         {
             mFullParsed = true;
             VERSION = (data[0x07] << 8) + data[0x06];
@@ -90,11 +90,12 @@ private:
             // size of one service with zero component: 24 byte
 	        // every component + 4 byte
             size_t pos = 12;
-            while (pos < data.size())
+            while ((mServices.size() < SERVICECOUNT) && (pos + 24 <= data.size()))
             {
                 DABService service;
                 service.ServiceId = (data[pos + 3] << 24) + (data[pos + 2] << 16) + (data[pos + 1] << 8) + data[pos];
                 int componentCount = data[pos + 5] & 0x0F;
+                if (pos + 24 + componentCount * 4 > data.size()) break; // Incomplete
                 service.Label = std::string(data.begin() + pos + 8, data.begin() + pos + 8 + 16);
                 trim(service.Label);
                 for(int i = 0; i < componentCount; ++i)

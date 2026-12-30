@@ -14,12 +14,16 @@
 #include "LCDisplayIf.h"
 #include "LCDisplay.h"
 #include "FastLCDisplay.h"
+#include "TextPages.h"
 #include <algorithm>
 #include <sstream>
 #include <glog/logging.h>
+#include <gflags/gflags.h>
 #include <iostream>
 #include <iomanip>
 #include <pthread.h>
+
+DEFINE_int32(textpagetime, 3000, "Radio text: milliseconds that each part of a long text is shown");
 
 namespace {
 const int LINESPACING = 8;
@@ -48,6 +52,7 @@ const int POS_VOLUME = 148;
 
 const int EDIT_TIMEOUT_MILLISECONDS = 1 * 60 * 1000;
 const int THREAD_INTERVAL_MS = 250;
+const int RDS_LENGTH = 26; // Characters on one line
 }
 
 namespace Hardware
@@ -69,7 +74,8 @@ ClockDisplay::ClockDisplay(I2C &i2c, RTC &rtc, Keyboard& keyboard, App::AlarmMan
 	mRadioOn(false),
 	mRDSStationName(),
 	mRDSText(),
-	mRDSTextPos(0),
+	mRDSPages(1),
+	mRDSStart(),
 	mReceiveLevel(0),
 	mVolume(0),
 	mUnitName(unitConfig.mName),
@@ -120,7 +126,8 @@ void ClockDisplay::radioDABUpdate(DABInfo rdsInfo)
 	if (mRDSText != rdsInfo.Info)
 	{
 		mRDSText = rdsInfo.Info;
-		mRDSTextPos = 0;
+		mRDSPages = splitPages(mRDSText, RDS_LENGTH);
+		mRDSStart = std::chrono::steady_clock::now();
 	}
 
 	// Receive Max is 0..100
@@ -846,24 +853,17 @@ void ClockDisplay::eraseSignal()
 
 void ClockDisplay::drawRDS()
 {
-	const unsigned int TEXT_LENGTH = 26;
 	std::string stationName;
 	std::string text;
 	{
 		std::lock_guard<std::recursive_mutex> lk_guard(mRadioInfoMutex);
 
 		stationName = mRDSStationName;
-		text = mRDSText.substr(mRDSTextPos, std::string::npos);
-		if (text.size() > TEXT_LENGTH)
-		{
-			mRDSTextPos += 2; // Scroll
-		}
-		else
-		{
-			mRDSTextPos = 0;
-		}
+		const auto shown = std::chrono::steady_clock::now() - mRDSStart;
+		const auto pageTime = std::chrono::milliseconds(std::max(500, FLAGS_textpagetime));
+		text = mRDSPages[(shown / pageTime) % mRDSPages.size()];
 	}
-	text.resize(TEXT_LENGTH, ' ');
+	text.resize(RDS_LENGTH, ' ');
 
 	// Never draw while holding mRadioInfoMutex: switching off the radio needs it
 	mLCDisplay->writeGraphicText(0, 14, stationName, FontType::Terminal8);
@@ -940,7 +940,6 @@ void ClockDisplay::stopRefreshThread()
 void ClockDisplay::refreshThread()
 {
 	int prevMin = -1;
-	int prevSec = -1;
 	pthread_setname_np(pthread_self(), "ClockDisplay");
 
     while (mRefreshThreadRunning == true)
@@ -979,10 +978,7 @@ void ClockDisplay::refreshThread()
 
     		if (mRadioOn)
     		{
-    	    	if (timeInfo.tm_sec != prevSec)
-    	    	{
-        	    	drawRDS();
-    	    	}
+    	    	drawRDS();
     	    	drawVolume();
     	    	drawSignal();
     		}
@@ -994,7 +990,6 @@ void ClockDisplay::refreshThread()
     		}
 
     		prevMin = timeInfo.tm_min;
-    		prevSec = timeInfo.tm_sec;
 
     		drawNTPState();
 			// update Alarm info
