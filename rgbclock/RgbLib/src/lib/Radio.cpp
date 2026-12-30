@@ -115,7 +115,7 @@ void Radio::pwrOn(bool smooth, int volume)
 {
     std::lock_guard<std::recursive_mutex> lk_guard(mRadioMutex);
 
-	LOG(INFO) << "Radio On";
+	LOG(INFO) << "Radio On, requested volume: " << volume << ", smooth: " << std::boolalpha << smooth;
 	registerFMReceiver();
 
 	mDabReceiver.powerOn();

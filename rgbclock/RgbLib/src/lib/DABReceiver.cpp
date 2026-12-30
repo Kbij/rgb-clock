@@ -119,12 +119,17 @@ bool DABReceiver::powerOff()
 {
 	LOG(INFO) << "PowerOff";
     std::lock_guard<std::mutex> lk_guard(mPowerMutex);
+
+	//last one switches off
     if (mPowerCounter <= 1)
     {
     	internalPowerOff();
+		mPowerCounter = 0;
     }
-    mPowerCounter--;
-
+	else
+	{
+    	mPowerCounter--;
+	}
     return true;
 }
 
