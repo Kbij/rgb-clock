@@ -28,6 +28,8 @@ public:
 
 	bool writeA(uint8_t byte);
 	bool writeB(uint8_t byte);
+	// Write alternating to port A and B (A, B, A, B, ...) in one I2C message, without retries
+	bool writeAB(const std::vector<uint8_t>& bytes);
 
 	bool directionA(DataDirection direction);
 	bool directionB(DataDirection direction);

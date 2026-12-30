@@ -21,11 +21,7 @@
 
 namespace Hardware
 {
-struct MyGraphicWord
-{
-	std::bitset<16> mBits;
-	bool mChanged;
-};
+using GraphicRam = std::array<std::array<std::bitset<16>, 10>, 32>;
 
 struct FontInfo
 {
@@ -35,6 +31,7 @@ struct FontInfo
 	const std::vector<uint8_t>* mPointer;
 };
 
+// All graphic functions only draw in memory; refresh() sends the differences to the display
 class LCDisplay: public LCDisplayIf
 {
 public:
@@ -57,6 +54,8 @@ public:
 	void drawSignal(int8_t signal);
 	void drawNTPState(bool ntpSync);
 
+	void refresh();
+
 private:
 	void init();
 
@@ -69,7 +68,11 @@ private:
 	void setDDRamAddress(uint8_t addr);
 	void setGAddress(uint8_t horizontal, uint8_t vertical);
 
-	void refreshDisplay();
+	bool sendRow(int row);
+	bool sendRowBurst(int row);
+	void sendRowSingle(int row);
+	void addToBurst(std::vector<uint8_t>& burst, bool rs, uint8_t byte);
+	bool resync();
 	void writeData(uint8_t byte);
 	void writeControl(uint8_t byte);
 	uint8_t readControl();
@@ -80,7 +83,10 @@ private:
 	IOExpander mIO;
 	uint8_t mPortA;
 	std::bitset<8> mControlBus;
-	std::array<std::array<MyGraphicWord,10>,32> mGraphicRam;
+	GraphicRam mGraphicRam; // What must be visible
+	GraphicRam mSentRam;    // What the display contains
+	bool mSentValid;        // False: display content unknown, send everything
+	bool mSendFailed;
 	std::map<FontType, FontInfo> mFontMap;
 	std::mutex mDisplayMutex;
 };

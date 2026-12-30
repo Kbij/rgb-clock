@@ -9,9 +9,12 @@
 #include <chrono>
 #include <thread>
 #include <glog/logging.h>
+#include <gflags/gflags.h>
 #include <stdlib.h>
 #include <algorithm>
 #include "Fonts.h"
+
+DEFINE_bool(lcdburst, true, "Send the display data in large I2C messages; use -lcdburst=false when the display shows garbage");
 
 namespace
 {
@@ -19,7 +22,8 @@ const uint8_t RS = 0;
 const uint8_t RW = 1;
 const uint8_t E = 2;
 
-const uint32_t CHANGED_BIT = 0x80000000;
+const uint8_t GRAPHIC_ON = 0b00110110; // Extended instructions, graphic display on
+const int SEND_ATTEMPTS = 3;
 }
 
 namespace Hardware
@@ -30,6 +34,9 @@ LCDisplay::LCDisplay(I2C &i2c, uint8_t address):
 	mPortA(0),
 	mControlBus(0),
 	mGraphicRam(),
+	mSentRam(),
+	mSentValid(false),
+	mSendFailed(false),
 	mFontMap(),
 	mDisplayMutex()
 {
@@ -78,7 +85,7 @@ void LCDisplay::initGraphic()
 	writeControl(0b00110100);
 
 	// Set graphic display on
-	writeControl(0b00110110);
+	writeControl(GRAPHIC_ON);
 }
 
 void LCDisplay::clearGraphicDisplay()
@@ -86,15 +93,8 @@ void LCDisplay::clearGraphicDisplay()
 	LOG(INFO) << "Clear Graphic Display";
     std::lock_guard<std::mutex> lk_guard(mDisplayMutex);
 
-	for (int vert = 0; vert < 32; ++vert)
-	{
-		for (int horz = 0; horz < 10; ++horz )
-		{
-			mGraphicRam[vert][horz].mBits.reset();
-			mGraphicRam[vert][horz].mChanged = true;
-		}
-	}
-	refreshDisplay();
+	mGraphicRam = GraphicRam();
+	mSentValid = false; // Also repairs a disturbed display
 }
 
 void LCDisplay::writeText(uint8_t pos, std::string text)
@@ -126,7 +126,6 @@ bool LCDisplay::writeGraphicText(uint8_t col, uint8_t row, std::string text, Fon
 	{
 		rawVLine(x, row, row + mFontMap[font].mHeight - 1, false);
 	}
-	refreshDisplay();
 	return true;
 }
 
@@ -135,7 +134,6 @@ void LCDisplay::point(uint8_t x, uint8_t y, bool set)
     std::lock_guard<std::mutex> lk_guard(mDisplayMutex);
 
 	rawPoint(x, y, set);
-	refreshDisplay();
 }
 
 void LCDisplay::hLine(uint8_t col1, uint8_t col2, uint8_t row, bool set)
@@ -143,7 +141,6 @@ void LCDisplay::hLine(uint8_t col1, uint8_t col2, uint8_t row, bool set)
     std::lock_guard<std::mutex> lk_guard(mDisplayMutex);
 
 	rawHLine(col1, col2, row, set);
-	refreshDisplay();
 }
 
 void LCDisplay::vLine(uint8_t col, uint8_t row1, uint8_t row2, bool set)
@@ -151,7 +148,6 @@ void LCDisplay::vLine(uint8_t col, uint8_t row1, uint8_t row2, bool set)
     std::lock_guard<std::mutex> lk_guard(mDisplayMutex);
 
 	rawVLine(col, row1, row2, set);
-	refreshDisplay();
 }
 
 void LCDisplay::rectangle(uint8_t col1, uint8_t row1, uint8_t col2, uint8_t row2, bool set, bool fill)
@@ -172,11 +168,12 @@ void LCDisplay::rectangle(uint8_t col1, uint8_t row1, uint8_t col2, uint8_t row2
 		rawVLine(col1, row1, row2, set);
 		rawVLine(col2, row1, row2, set);
 	}
-	refreshDisplay();
 }
 
 void LCDisplay::drawSignal(int8_t signal)
 {
+    std::lock_guard<std::mutex> lk_guard(mDisplayMutex);
+
 	if (signal >= 75)
 	{
 		rawHLine(159-3, 159, 0, true);
@@ -211,12 +208,12 @@ void LCDisplay::drawSignal(int8_t signal)
 	{
 		rawPoint(159, 3, false);
 	}
-
-	refreshDisplay();
 }
 
 void LCDisplay::drawNTPState(bool ntpSync)
 {
+    std::lock_guard<std::mutex> lk_guard(mDisplayMutex);
+
 	if (ntpSync)
 	{
 		rawPoint(150, 2, true);
@@ -224,13 +221,13 @@ void LCDisplay::drawNTPState(bool ntpSync)
 		rawPoint(152, 2, true);
 		rawPoint(153, 1, true);
 		rawPoint(154, 0, true);
-
-		refreshDisplay();
 	}
 	else
 	{
-		// Clear; no refresh needed
-		rectangle(150, 0, 155, 3, false, true);
+		for (int row = 0; row <= 3; ++row)
+		{
+			rawHLine(150, 155, row, false);
+		}
 	}
 }
 
@@ -268,12 +265,7 @@ void LCDisplay::rawPoint(uint8_t col, uint8_t row, bool set)
 	uint myCol= 0;
 	myCol = 15 - divresult.rem;
 
-	// If there is a difference
-	if (mGraphicRam[row][divresult.quot].mBits.test(myCol) != set)
-	{
-		mGraphicRam[row][divresult.quot].mBits.set(myCol, set);
-		mGraphicRam[row][divresult.quot].mChanged = true;
-	}
+	mGraphicRam[row][divresult.quot].set(myCol, set);
 }
 
 void LCDisplay::rawVertByte(uint8_t col, uint8_t& row, uint8_t maxRemainingRows, uint8_t byte)
@@ -349,31 +341,129 @@ void LCDisplay::setGAddress(uint8_t vertical, uint8_t horizontal)
 
 }
 
-void LCDisplay::refreshDisplay()
+void LCDisplay::refresh()
 {
-	VLOG(2) << "Refresh Graphic Display";
+    std::lock_guard<std::mutex> lk_guard(mDisplayMutex);
 
-	for (int vert = 0; vert < 32; ++vert)
+	for (int row = 0; row < 32; ++row)
 	{
-		int8_t prevHorz = -2;
-
-		for (int horz = 0; horz < 10; ++horz )
+		if (mSentValid && (mGraphicRam[row] == mSentRam[row]))
 		{
-			if (mGraphicRam[vert][horz].mChanged)
-			{
-				if (!(prevHorz == (horz -1)))
-				{
-					setGAddress(vert, horz);
-				}
-				writeData((mGraphicRam[vert][horz].mBits.to_ulong() >> 8) & 0xFF);
-				writeData(mGraphicRam[vert][horz].mBits.to_ulong() & 0xFF);
+			continue;
+		}
 
-				// Clear Changed Bit
-				mGraphicRam[vert][horz].mChanged = false;
-				prevHorz = horz;
+		if (!sendRow(row))
+		{
+			// A part of the row can be visible: the next refresh sends everything
+			mSentValid = false;
+			if (!mSendFailed)
+			{
+				LOG(ERROR) << "Display not reachable, refresh aborted";
 			}
+			mSendFailed = true;
+			return;
+		}
+		mSentRam[row] = mGraphicRam[row];
+	}
+
+	mSentValid = true;
+	if (mSendFailed)
+	{
+		LOG(INFO) << "Display reachable again";
+		mSendFailed = false;
+	}
+}
+
+bool LCDisplay::sendRow(int row)
+{
+	if (!FLAGS_lcdburst)
+	{
+		sendRowSingle(row);
+		return true;
+	}
+
+	for (int attempt = 0; attempt < SEND_ATTEMPTS; ++attempt)
+	{
+		// After a failure it is unknown which part of the message did arrive
+		const bool synchronized = (!mSendFailed && (attempt == 0)) || resync();
+		if (synchronized && sendRowBurst(row))
+		{
+			return true;
 		}
 	}
+	return false;
+}
+
+bool LCDisplay::sendRowBurst(int row)
+{
+	std::vector<uint8_t> burst;
+	int prevHorz = -2;
+
+	for (int horz = 0; horz < 10; ++horz)
+	{
+		if (!mSentValid || (mGraphicRam[row][horz] != mSentRam[row][horz]))
+		{
+			if (prevHorz != (horz - 1))
+			{
+				addToBurst(burst, false, 0b10000000 | row);
+				addToBurst(burst, false, 0b10000000 | horz);
+			}
+			addToBurst(burst, true, (mGraphicRam[row][horz].to_ulong() >> 8) & 0xFF);
+			addToBurst(burst, true, mGraphicRam[row][horz].to_ulong() & 0xFF);
+			prevHorz = horz;
+		}
+	}
+
+	return burst.empty() || mIO.writeAB(burst);
+}
+
+void LCDisplay::sendRowSingle(int row)
+{
+	int prevHorz = -2;
+
+	for (int horz = 0; horz < 10; ++horz)
+	{
+		if (!mSentValid || (mGraphicRam[row][horz] != mSentRam[row][horz]))
+		{
+			if (prevHorz != (horz - 1))
+			{
+				setGAddress(row, horz);
+			}
+			writeData((mGraphicRam[row][horz].to_ulong() >> 8) & 0xFF);
+			writeData(mGraphicRam[row][horz].to_ulong() & 0xFF);
+			prevHorz = horz;
+		}
+	}
+}
+
+// Same sequence as writeData and writeControl: first RS, then the data, and then E.
+// At 100 kHz there is 180 us between two display bytes, the ST7920 needs 72 us.
+void LCDisplay::addToBurst(std::vector<uint8_t>& burst, bool rs, uint8_t byte)
+{
+	if ((mControlBus[RS] != rs) || mControlBus[RW])
+	{
+		mControlBus[RS] = rs;
+		mControlBus[RW] = false;
+		burst.push_back(byte);
+		burst.push_back(mControlBus.to_ulong());
+	}
+
+	burst.push_back(byte);
+	mControlBus.flip(E); // Each change of E writes one byte
+	burst.push_back(mControlBus.to_ulong());
+}
+
+// Bring E and the address counter of the display back in a known state.
+// Writing E can write a byte to the display, so use a harmless instruction.
+bool LCDisplay::resync()
+{
+	mControlBus[RS] = false;
+	mControlBus[RW] = false;
+	const uint8_t control = mControlBus.to_ulong();
+	mControlBus.flip(E);
+	const uint8_t controlFlipped = mControlBus.to_ulong();
+
+	return mIO.writeAB({GRAPHIC_ON, control, GRAPHIC_ON, controlFlipped});
 }
 
 void LCDisplay::writeData(uint8_t byte)

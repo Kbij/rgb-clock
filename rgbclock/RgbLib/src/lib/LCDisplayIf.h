@@ -26,6 +26,9 @@ public:
 
 	virtual void drawSignal(int8_t signal) = 0;
 	virtual void drawNTPState(bool ntpSync) = 0;
+
+	// Drawing may be done in memory only; refresh makes it visible
+	virtual void refresh() {}
 };
 }
 

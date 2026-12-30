@@ -2,7 +2,7 @@
 
 Datum: 30 december 2026
 
-**Status:** gebaseerd op het lezen van de broncode. Tijden zijn berekend uit de code, niet gemeten. De fixes voor 2, 3A, 3B en 3C zijn op de pc getest, maar **nog niet op het toestel**. Regelnummers verwijzen naar de code van vóór die fixes.
+**Status:** gebaseerd op het lezen van de broncode. Tijden zijn berekend uit de code, niet gemeten. De fixes voor 1, 2, 3A, 3B en 3C zijn op de pc getest, maar **nog niet op het toestel**. Regelnummers verwijzen naar de code van vóór die fixes.
 
 ## Stand van zaken
 
@@ -17,7 +17,8 @@ Datum: 30 december 2026
 | 1: tekenen zonder mutex | opgelost: alleen de displaythread tekent nog |
 | 3D: volumethread | opgelost |
 | 5: buildomgeving | opgelost, zie `bootstrap` |
-| 1 (snelheid), 3D (lamp) en 4 | open |
+| 1: displaysnelheid, voorstel 1 en 2 | opgelost, nog te bevestigen op het toestel |
+| 3D (lamp) en 4 | open |
 
 ### Extra gevonden en opgelost
 
@@ -50,11 +51,22 @@ De rest van dit document gaat uit van `LCDisplay`.
 
 Berekend voor een volledig scherm op 100 kHz (de gebruikelijke standaardsnelheid op de Pi): 704 displaybytes, ongeveer 1470 I2C-berichten, ongeveer 0,4 seconde. Wissen en hertekenen van de alarmlijst kan dus tot ongeveer 0,8 seconde duren.
 
+### Resultaat
+
+Voorstel 1 en 2 hieronder zijn uitgevoerd. Gemeten met een gesimuleerd display, bustijd op 100 kHz:
+
+| | Voor | Na |
+|---|---|---|
+| Volledig scherm | 1471 berichten, 397 ms | 32 berichten, 144 ms |
+| Bladeren in de alarmlijst | 2990 berichten, 807 ms | 21 berichten, 30 ms |
+
+Toont het display rommel, start dan met `-lcdburst=false`. Dan gaan de bytes weer een voor een over de bus.
+
 ### Voorstel
 
 1. **Eén keer versturen per schermupdate.** Eerst alles in het geheugen tekenen, dan vergelijken met wat het laatst verstuurd is, en alleen het verschil sturen. Scheelt tot de helft en neemt het flikkeren weg.
 2. **Displaybytes bundelen in één I2C-bericht.** De registers wijzen op een MCP23017. In de ingestelde modus (`IOCON = 0x20`) wisselt die na elke byte tussen poort A en B. Data en stuursignaal kunnen dan achter elkaar: 2 bytes per displaybyte in plaats van 6, dus ongeveer 3 keer sneller.
-3. **I2C op 400 kHz**, alleen als alle chips en de bekabeling dat aankunnen. Samen met punt 2 komen de bytes dan om de 45 microseconden, terwijl een ST7920-display er ongeveer 72 nodig heeft. Dan is opvulling nodig.
+3. **I2C op 400 kHz: niet doen.** De bedrading is te lang; de bus blijft op 100 kHz.
 
 Punten 1 en 2 samen brengen de lijst naar schatting van maximaal 0,8 naar ongeveer 0,15 seconde. Punt 2 moet op de hardware bevestigd worden.
 
@@ -179,5 +191,5 @@ Bibliotheken die het script ophaalt: gflags 2.2.2, glog 0.4.0, googletest 1.10.0
 3. ~~3A: blokkering via het display, plus de watchdog~~ (gedaan)
 4. ~~3C: uit en snooze tijdens editeren~~ (gedaan)
 5. ~~2: verspringen van de lijst~~ (gedaan)
-6. 1: displaysnelheid
+6. ~~1: displaysnelheid~~ (gedaan)
 7. 3D en 4: overige fouten

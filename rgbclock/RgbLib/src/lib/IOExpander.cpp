@@ -48,6 +48,17 @@ bool IOExpander::writeB(uint8_t byte)
 	return mI2C.writeData(mAddress, buffer);
 }
 
+bool IOExpander::writeAB(const std::vector<uint8_t>& bytes)
+{
+	// With SEQOP = 1 and BANK = 0 (see init), the address toggles between GPIOA and GPIOB after each byte
+	std::vector<uint8_t> buffer;
+	buffer.reserve(bytes.size() + 1);
+	buffer.push_back(GPIOA);
+	buffer.insert(buffer.end(), bytes.begin(), bytes.end());
+
+	return mI2C.writeData(mAddress, buffer, 0);
+}
+
 bool IOExpander::directionA(DataDirection direction)
 {
 	std::vector<uint8_t> initBuffer;

@@ -86,6 +86,7 @@ ClockDisplay::ClockDisplay(I2C &i2c, RTC &rtc, Keyboard& keyboard, App::AlarmMan
 
 	mLCDisplay->initGraphic();
 	mLCDisplay->clearGraphicDisplay();
+	mLCDisplay->refresh();
 	mKeyboard.registerKeyboardObserver(this);
 	startRefreshThread();
 }
@@ -95,6 +96,7 @@ ClockDisplay::~ClockDisplay()
 	mKeyboard.unRegisterKeyboardObserver(this);
 	stopRefreshThread();
 	mLCDisplay->clearGraphicDisplay();
+	mLCDisplay->refresh();
 	delete mLCDisplay;
 }
 
@@ -772,6 +774,8 @@ void ClockDisplay::updateEditDisplay()
 		}
 		mLCDisplay->writeGraphicText(carretPos, LINESPACING, "^", FontType::Terminal8);
 	}
+
+	mLCDisplay->refresh();
 }
 
 void ClockDisplay::writeAlarm(int line, const App::Alarm& alarm)
@@ -993,6 +997,7 @@ void ClockDisplay::refreshThread()
     		drawNTPState();
 			// update Alarm info
     	    updateAlarmInfo();
+    	    mLCDisplay->refresh();
         }
         else
         {
