@@ -6,16 +6,15 @@
 #include "AlarmManager.h"
 #include "UnitRegistry.h"
 #include "lib/ClockDisplay.h"
+#include "lib/JsonText.h"
 
-#include <nlohmann/json.hpp>
+#include <json/json.h>
 #include <glog/logging.h>
 #include <algorithm>
 #include <ctime>
 
 namespace
 {
-using Json = nlohmann::json;
-
 const size_t MAX_ALARMS = 50;
 const size_t MAX_ID_LENGTH = 64;
 const char* const DAYS[7] = {"sun", "mon", "tue", "wed", "thu", "fri", "sat"}; // Same order as DayOfWeek
@@ -26,54 +25,46 @@ struct RemoteError
 	std::string mMessage;
 };
 
-// The default of dump throws on text that is not UTF-8, for example a unit name in the settings
-std::string toText(const Json& json)
+const Json::Value& argument(const Json::Value& args, const std::string& name)
 {
-	return json.dump(-1, ' ', false, Json::error_handler_t::replace);
-}
-
-const Json& argument(const Json& args, const std::string& name)
-{
-	auto value = args.find(name);
-	if (value == args.end())
+	if (!args.isMember(name))
 	{
 		throw RemoteError{"invalid_argument", "'" + name + "' is missing"};
 	}
-	return *value;
+	return args[name];
 }
 
-std::string stringArgument(const Json& args, const std::string& name)
+std::string stringArgument(const Json::Value& args, const std::string& name)
 {
-	const Json& value = argument(args, name);
-	if (!value.is_string())
+	const Json::Value& value = argument(args, name);
+	if (!value.isString())
 	{
 		throw RemoteError{"invalid_argument", "'" + name + "' must be a string"};
 	}
-	return value.get<std::string>();
+	return value.asString();
 }
 
-bool boolArgument(const Json& args, const std::string& name)
+bool boolArgument(const Json::Value& args, const std::string& name)
 {
-	const Json& value = argument(args, name);
-	if (!value.is_boolean())
+	const Json::Value& value = argument(args, name);
+	if (!value.isBool())
 	{
 		throw RemoteError{"invalid_argument", "'" + name + "' must be true or false"};
 	}
-	return value.get<bool>();
+	return value.asBool();
 }
 
-int intArgument(const Json& args, const std::string& name, int min, int max)
+int intArgument(const Json::Value& args, const std::string& name, int min, int max)
 {
-	const Json& value = argument(args, name);
-	// Compare as double: a very large number does not fit in an int
-	if (!value.is_number_integer() || (value.get<double>() < min) || (value.get<double>() > max))
+	const Json::Value& value = argument(args, name);
+	if (!value.isInt() || (value.asInt() < min) || (value.asInt() > max))
 	{
 		throw RemoteError{"invalid_argument", "'" + name + "' must be an integer from " + std::to_string(min) + " to " + std::to_string(max)};
 	}
-	return value.get<int>();
+	return value.asInt();
 }
 
-std::string idArgument(const Json& args)
+std::string idArgument(const Json::Value& args)
 {
 	const std::string id = stringArgument(args, "id");
 	const bool valid = !id.empty() && (id.size() <= MAX_ID_LENGTH) && std::all_of(id.begin(), id.end(), [](char c)
@@ -98,7 +89,7 @@ std::string typeToString(App::AlarmType type)
 	return "";
 }
 
-App::AlarmType typeArgument(const Json& args)
+App::AlarmType typeArgument(const Json::Value& args)
 {
 	const std::string type = stringArgument(args, "type");
 	for (const auto value : {App::AlarmType::Daily, App::AlarmType::OnTimeSmooth, App::AlarmType::OnTimeLoud})
@@ -111,17 +102,17 @@ App::AlarmType typeArgument(const Json& args)
 	throw RemoteError{"invalid_argument", "'type' must be weekly, once_smooth or once_loud"};
 }
 
-std::bitset<7> daysArgument(const Json& args)
+std::bitset<7> daysArgument(const Json::Value& args)
 {
-	const Json& days = argument(args, "days");
-	if (!days.is_array())
+	const Json::Value& days = argument(args, "days");
+	if (!days.isArray())
 	{
 		throw RemoteError{"invalid_argument", "'days' must be an array"};
 	}
 	std::bitset<7> result;
 	for (const auto& day : days)
 	{
-		const auto found = std::find_if(std::begin(DAYS), std::end(DAYS), [&day](const char* name) { return day == name; });
+		const auto found = std::find_if(std::begin(DAYS), std::end(DAYS), [&day](const char* name) { return day.isString() && (day.asString() == name); });
 		if (found == std::end(DAYS))
 		{
 			throw RemoteError{"invalid_argument", "'days' may only contain sun, mon, tue, wed, thu, fri and sat"};
@@ -132,16 +123,16 @@ std::bitset<7> daysArgument(const Json& args)
 }
 
 // Only changes the fields that are present
-void applyAlarm(const Json& args, const std::vector<std::string>& units, App::Alarm& alarm)
+void applyAlarm(const Json::Value& args, const std::vector<std::string>& units, App::Alarm& alarm)
 {
 	const App::Alarm previous = alarm;
-	if (args.count("enabled")) alarm.mEnabled = boolArgument(args, "enabled");
-	if (args.count("hour")) alarm.mHour = intArgument(args, "hour", 0, 23);
-	if (args.count("minute")) alarm.mMinutes = intArgument(args, "minute", 0, 59);
-	if (args.count("type")) alarm.mAlarmType = typeArgument(args);
-	if (args.count("days")) alarm.mDays = daysArgument(args);
-	if (args.count("volume")) alarm.mVolume = intArgument(args, "volume", 1, 99);
-	if (args.count("unit"))
+	if (args.isMember("enabled")) alarm.mEnabled = boolArgument(args, "enabled");
+	if (args.isMember("hour")) alarm.mHour = intArgument(args, "hour", 0, 23);
+	if (args.isMember("minute")) alarm.mMinutes = intArgument(args, "minute", 0, 59);
+	if (args.isMember("type")) alarm.mAlarmType = typeArgument(args);
+	if (args.isMember("days")) alarm.mDays = daysArgument(args);
+	if (args.isMember("volume")) alarm.mVolume = intArgument(args, "volume", 1, 99);
+	if (args.isMember("unit"))
 	{
 		alarm.mUnit = stringArgument(args, "unit");
 		if (!alarm.mUnit.empty() && (std::find(units.begin(), units.end(), alarm.mUnit) == units.end()))
@@ -157,23 +148,22 @@ void applyAlarm(const Json& args, const std::vector<std::string>& units, App::Al
 	}
 }
 
-Json alarmToJson(const App::Alarm& alarm)
+Json::Value alarmToJson(const App::Alarm& alarm)
 {
-	Json days = Json::array();
+	Json::Value result;
+	result["id"] = alarm.mId;
+	result["enabled"] = alarm.mEnabled;
+	result["unit"] = alarm.mUnit;
+	result["hour"] = alarm.mHour;
+	result["minute"] = alarm.mMinutes;
+	result["type"] = typeToString(alarm.mAlarmType);
+	result["volume"] = alarm.mVolume;
+	result["days"] = Json::Value(Json::arrayValue); // Also present when there are no days
 	for (size_t i = 0; i < alarm.mDays.size(); ++i)
 	{
-		if (alarm.mDays[i]) days.push_back(DAYS[i]);
+		if (alarm.mDays[i]) result["days"].append(DAYS[i]);
 	}
-	return Json{
-		{"id", alarm.mId},
-		{"enabled", alarm.mEnabled},
-		{"unit", alarm.mUnit},
-		{"hour", alarm.mHour},
-		{"minute", alarm.mMinutes},
-		{"type", typeToString(alarm.mAlarmType)},
-		{"days", days},
-		{"volume", alarm.mVolume}
-	};
+	return result;
 }
 
 std::string clockStateToString(App::ClockState state)
@@ -187,43 +177,63 @@ std::string clockStateToString(App::ClockState state)
 	return "";
 }
 
-Json createState(App::AlarmManager& alarmManager, App::UnitRegistry& registry)
+Json::Value unitToJson(const std::string& name, App::AlarmManager& alarmManager, App::UnitRegistry& registry)
 {
+	Json::Value result;
+	result["name"] = name;
+	result["alarmState"] = "normal";
+	result["nextAlarm"] = Json::nullValue;
+	result["radio"] = Json::nullValue;
+	result["light"] = Json::nullValue;
+
+	App::UnitStatus status = App::UnitStatus();
+	const bool connected = registry.withUnit(name, [&status](App::RemoteUnitIf& unit) { status = unit.status(); });
+	result["connected"] = connected;
+	if (!connected)
+	{
+		return result;
+	}
+
+	result["alarmState"] = clockStateToString(status.mClockState);
+	const std::string nextAlarm = alarmManager.nextAlarm(name);
+	if (!nextAlarm.empty())
+	{
+		result["nextAlarm"] = nextAlarm;
+	}
+
+	Json::Value& radio = result["radio"];
+	radio["on"] = status.mRadioOn;
+	radio["volume"] = status.mVolume;
+	radio["station"] = status.mStation;
+	radio["text"] = status.mRadioText;
+	radio["signal"] = status.mSignal;
+
+	if (status.mHasLight)
+	{
+		Json::Value& light = result["light"];
+		light["on"] = status.mLightOn;
+		light["brightness"] = status.mBrightness;
+	}
+	return result;
+}
+
+Json::Value createState(App::AlarmManager& alarmManager, App::UnitRegistry& registry)
+{
+	Json::Value result;
 	bool editing = false;
-	Json alarms = Json::array();
+	result["alarms"] = Json::Value(Json::arrayValue);
 	for (const auto& alarm : alarmManager.alarms(editing))
 	{
-		alarms.push_back(alarmToJson(alarm));
+		result["alarms"].append(alarmToJson(alarm));
 	}
+	result["alarmsLocked"] = editing;
 
-	Json units = Json::array();
+	result["units"] = Json::Value(Json::arrayValue);
 	for (const auto& name : alarmManager.units())
 	{
-		App::UnitStatus status = App::UnitStatus();
-		const bool connected = registry.withUnit(name, [&status](App::RemoteUnitIf& unit) { status = unit.status(); });
-		const std::string nextAlarm = connected ? alarmManager.nextAlarm(name) : "";
-
-		Json unit = {{"name", name}, {"connected", connected}, {"alarmState", "normal"}, {"nextAlarm", nullptr}, {"radio", nullptr}, {"light", nullptr}};
-		if (!nextAlarm.empty()) unit["nextAlarm"] = nextAlarm;
-		if (connected)
-		{
-			unit["alarmState"] = clockStateToString(status.mClockState);
-			unit["radio"] = {
-				{"on", status.mRadioOn},
-				{"volume", status.mVolume},
-				{"station", status.mStation},
-				{"text", status.mRadioText},
-				{"signal", status.mSignal}
-			};
-			if (status.mHasLight)
-			{
-				unit["light"] = {{"on", status.mLightOn}, {"brightness", status.mBrightness}};
-			}
-		}
-		units.push_back(unit);
+		result["units"].append(unitToJson(name, alarmManager, registry));
 	}
-
-	return Json{{"alarmsLocked", editing}, {"alarms", alarms}, {"units", units}};
+	return result;
 }
 
 void updateAlarms(App::AlarmManager& alarmManager, const std::function<bool(App::AlarmList&)>& update)
@@ -246,7 +256,7 @@ App::AlarmList::iterator findAlarm(App::AlarmList& alarms, const std::string& id
 	return std::find_if(alarms.begin(), alarms.end(), [&id](const App::Alarm& alarm) { return alarm.mId == id; });
 }
 
-void addAlarm(App::AlarmManager& alarmManager, const Json& args)
+void addAlarm(App::AlarmManager& alarmManager, const Json::Value& args)
 {
 	App::Alarm alarm;
 	alarm.mId = idArgument(args);
@@ -275,7 +285,7 @@ void addAlarm(App::AlarmManager& alarmManager, const Json& args)
 	});
 }
 
-void updateAlarm(App::AlarmManager& alarmManager, const Json& args)
+void updateAlarm(App::AlarmManager& alarmManager, const Json::Value& args)
 {
 	const std::string id = idArgument(args);
 	updateAlarms(alarmManager, [&](App::AlarmList& alarms)
@@ -292,7 +302,7 @@ void updateAlarm(App::AlarmManager& alarmManager, const Json& args)
 	});
 }
 
-void deleteAlarm(App::AlarmManager& alarmManager, const Json& args)
+void deleteAlarm(App::AlarmManager& alarmManager, const Json::Value& args)
 {
 	const std::string id = idArgument(args);
 	updateAlarms(alarmManager, [&id](App::AlarmList& alarms)
@@ -306,7 +316,7 @@ void deleteAlarm(App::AlarmManager& alarmManager, const Json& args)
 	});
 }
 
-void withUnit(App::UnitRegistry& registry, const Json& args, const std::function<void(App::RemoteUnitIf&)>& action)
+void withUnit(App::UnitRegistry& registry, const Json::Value& args, const std::function<void(App::RemoteUnitIf&)>& action)
 {
 	const std::string name = stringArgument(args, "unit");
 	if (!registry.withUnit(name, action))
@@ -315,10 +325,10 @@ void withUnit(App::UnitRegistry& registry, const Json& args, const std::function
 	}
 }
 
-void setRadio(App::UnitRegistry& registry, const Json& args)
+void setRadio(App::UnitRegistry& registry, const Json::Value& args)
 {
-	const bool hasOn = args.count("on") > 0;
-	const bool hasVolume = args.count("volume") > 0;
+	const bool hasOn = args.isMember("on");
+	const bool hasVolume = args.isMember("volume");
 	const bool on = hasOn && boolArgument(args, "on");
 	const int volume = hasVolume ? intArgument(args, "volume", 1, 99) : 0;
 	withUnit(registry, args, [&](App::RemoteUnitIf& unit)
@@ -333,10 +343,10 @@ void setRadio(App::UnitRegistry& registry, const Json& args)
 	});
 }
 
-void setLight(App::UnitRegistry& registry, const Json& args)
+void setLight(App::UnitRegistry& registry, const Json::Value& args)
 {
-	const bool hasOn = args.count("on") > 0;
-	const bool hasBrightness = args.count("brightness") > 0;
+	const bool hasOn = args.isMember("on");
+	const bool hasBrightness = args.isMember("brightness");
 	const bool on = hasOn && boolArgument(args, "on");
 	const int brightness = hasBrightness ? intArgument(args, "brightness", 1, 100) : 0;
 	withUnit(registry, args, [&](App::RemoteUnitIf& unit)
@@ -375,12 +385,18 @@ std::string localTime()
 	return buffer;
 }
 
-Json execute(const std::string& command, const Json& args, App::AlarmManager& alarmManager, App::UnitRegistry& units, const std::string& version)
+Json::Value execute(const std::string& command, const Json::Value& args, App::AlarmManager& alarmManager, App::UnitRegistry& units, const std::string& version)
 {
-	if (command == "ping") return Json{{"time", localTime()}, {"version", version}};
+	Json::Value result(Json::objectValue);
+	if (command == "ping")
+	{
+		result["time"] = localTime();
+		result["version"] = version;
+		return result;
+	}
 	if (command == "state.get") return createState(alarmManager, units);
 
-	VLOG(1) << "Remote command: " << command << " " << toText(args);
+	VLOG(1) << "Remote command: " << command << " " << Hardware::jsonToText(args);
 	if (command == "alarm.add") addAlarm(alarmManager, args);
 	else if (command == "alarm.update") updateAlarm(alarmManager, args);
 	else if (command == "alarm.delete") deleteAlarm(alarmManager, args);
@@ -389,7 +405,7 @@ Json execute(const std::string& command, const Json& args, App::AlarmManager& al
 	else if (command == "radio.set") setRadio(units, args);
 	else if (command == "light.set") setLight(units, args);
 	else throw RemoteError{"unknown_command", "Unknown command '" + command + "'"};
-	return Json::object();
+	return result;
 }
 }
 
@@ -404,24 +420,27 @@ RemoteControl::RemoteControl(AlarmManager& alarmManager, UnitRegistry& units, co
 
 std::string RemoteControl::handleRequest(const std::string& text)
 {
-	Json response = {{"type", "response"}, {"id", nullptr}, {"ok", false}};
+	Json::Value response;
+	response["type"] = "response";
+	response["id"] = Json::nullValue;
+	response["ok"] = false;
 	RemoteError error;
 	try
 	{
-		const Json request = Json::parse(text, nullptr, false);
-		if (!request.is_object())
+		Json::Value request;
+		if (!Hardware::parseJsonObject(text, request))
 		{
 			throw RemoteError{"invalid_request", "Not a JSON object"};
 		}
-		if (request.count("id")) response["id"] = request["id"];
-		const Json args = request.count("args") ? request["args"] : Json::object();
-		if (!args.is_object())
+		response["id"] = request["id"]; // Null when missing
+		const Json::Value args = request.get("args", Json::Value(Json::objectValue));
+		if (!args.isObject())
 		{
 			throw RemoteError{"invalid_request", "'args' must be an object"};
 		}
 		response["result"] = execute(stringArgument(request, "cmd"), args, mAlarmManager, mUnits, mVersion);
 		response["ok"] = true;
-		return toText(response);
+		return Hardware::jsonToText(response);
 	}
 	catch (const RemoteError& ex)
 	{
@@ -436,13 +455,17 @@ std::string RemoteControl::handleRequest(const std::string& text)
 		error = RemoteError{"internal", ex};
 	}
 	VLOG(1) << "Remote command failed: " << error.mCode << ", " << error.mMessage;
-	response["error"] = {{"code", error.mCode}, {"message", error.mMessage}};
-	return toText(response);
+	response["error"]["code"] = error.mCode;
+	response["error"]["message"] = error.mMessage;
+	return Hardware::jsonToText(response);
 }
 
 std::string RemoteControl::stateEvent()
 {
-	return toText(Json{{"type", "state"}, {"state", createState(mAlarmManager, mUnits)}});
+	Json::Value event;
+	event["type"] = "state";
+	event["state"] = createState(mAlarmManager, mUnits);
+	return Hardware::jsonToText(event);
 }
 
 } /* namespace App */

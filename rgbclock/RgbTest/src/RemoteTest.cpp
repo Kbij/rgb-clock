@@ -15,10 +15,11 @@
 #include "lib/Light.h"
 #include "lib/Radio.h"
 #include "lib/DABReceiver.h"
+#include "lib/JsonText.h"
 #include "lib/Sha256.h"
 #include "lib/WatchDogIf.h"
 
-#include <nlohmann/json.hpp>
+#include <json/json.h>
 #include <arpa/inet.h>
 #include <atomic>
 #include <chrono>
@@ -32,9 +33,15 @@
 
 namespace
 {
-using Json = nlohmann::json;
 const std::string PASSWORD = "correct-horse-battery";
 const std::string ALARM_FILE = "alarms-remote.xml";
+
+Json::Value parse(const std::string& text)
+{
+	Json::Value result;
+	EXPECT_TRUE(Hardware::parseJsonObject(text, result)) << text;
+	return result;
+}
 
 void sleepMs(int milliseconds)
 {
@@ -80,16 +87,18 @@ protected:
 	}
 	~Remote() { std::remove(ALARM_FILE.c_str()); }
 
-	Json send(const std::string& cmd, const Json& args = Json::object())
+	Json::Value send(const std::string& cmd, const std::string& args = "{}")
 	{
-		return Json::parse(mControl.handleRequest(Json{{"id", 7}, {"cmd", cmd}, {"args", args}}.dump()));
+		return parse(mControl.handleRequest(R"({"id":7,"cmd":")" + cmd + R"(","args":)" + args + "}"));
 	}
-	std::string error(const std::string& cmd, const Json& args = Json::object())
+	// Empty when the command succeeded
+	std::string error(const std::string& cmd, const std::string& args = "{}")
 	{
-		const Json response = send(cmd, args);
-		return response["ok"] == true ? "" : response["error"]["code"].get<std::string>();
+		const Json::Value response = send(cmd, args);
+		EXPECT_EQ(7, response["id"].asInt());
+		return response["ok"].asBool() ? "" : response["error"]["code"].asString();
 	}
-	Json state() { return send("state.get")["result"]; }
+	Json::Value state() { return send("state.get")["result"]; }
 
 	int mFileRemoved;
 	WatchDogStub mWatchdog;
@@ -100,7 +109,7 @@ protected:
 	UnitStub mUnit;
 };
 
-const Json ALARM = {{"id", "a-1"}, {"hour", 7}, {"minute", 5}, {"type", "weekly"}, {"days", {"mon", "sat"}}, {"unit", "unit1"}, {"volume", 25}};
+const std::string ALARM = R"({"id":"a-1","hour":7,"minute":5,"type":"weekly","days":["mon","sat"],"unit":"unit1","volume":25})";
 
 // What the app must do
 class TestClient
@@ -136,17 +145,21 @@ public:
 	}
 	void write(const std::string& data) { ::send(mSocket, data.data(), data.size(), MSG_NOSIGNAL); }
 
-	Json login(const std::string& password, const std::string& clientId = "phone")
+	Json::Value login(const std::string& password, const std::string& clientId = "phone")
 	{
-		const Json hello = Json::parse(readLine());
-		const std::string both = ":" + hello["nonce"].get<std::string>() + ":0123456789abcdef0123456789abcdef:" + clientId;
+		const Json::Value hello = parse(readLine());
+		const std::string both = ":" + hello["nonce"].asString() + ":0123456789abcdef0123456789abcdef:" + clientId;
 		mKey = Hardware::hmacSha256(password, "session" + both);
-		write(Json{{"type", "login"}, {"clientId", clientId}, {"nonce", "0123456789abcdef0123456789abcdef"},
-			{"mac", Hardware::toHex(Hardware::hmacSha256(password, "client" + both))}}.dump() + "\n");
-		const Json welcome = Json::parse(readLine());
-		if (welcome["type"] == "welcome")
+		Json::Value login;
+		login["type"] = "login";
+		login["clientId"] = clientId;
+		login["nonce"] = "0123456789abcdef0123456789abcdef";
+		login["mac"] = Hardware::toHex(Hardware::hmacSha256(password, "client" + both));
+		write(Hardware::jsonToText(login) + "\n");
+		const Json::Value welcome = parse(readLine());
+		if (welcome["type"].asString() == "welcome")
 		{
-			EXPECT_EQ(Hardware::toHex(Hardware::hmacSha256(password, "server" + both)), welcome["mac"]);
+			EXPECT_EQ(Hardware::toHex(Hardware::hmacSha256(password, "server" + both)), welcome["mac"].asString());
 		}
 		return welcome;
 	}
@@ -154,22 +167,22 @@ public:
 	{
 		return Hardware::toHex(Hardware::hmacSha256(mKey, direction + std::to_string(number) + ":" + json)) + " " + json;
 	}
-	std::string request(const std::string& cmd, const Json& args = Json::object())
+	std::string request(const std::string& cmd, const std::string& args = "{}")
 	{
-		return sign('C', mSent++, Json{{"id", 1}, {"cmd", cmd}, {"args", args}}.dump()) + "\n";
+		return sign('C', mSent++, R"({"id":1,"cmd":")" + cmd + R"(","args":)" + args + "}") + "\n";
 	}
 	// Null: connection closed
-	Json readMessage(const std::string& type)
+	Json::Value readMessage(const std::string& type)
 	{
 		while (true)
 		{
 			const std::string line = readLine();
-			if (line.empty()) return Json();
-			if (line[0] == '{') return Json::parse(line); // Error
+			if (line.empty()) return Json::Value();
+			if (line[0] == '{') return parse(line); // Error
 			const std::string json = line.substr(65);
 			EXPECT_EQ(sign('S', mReceived++, json), line);
-			const Json message = Json::parse(json);
-			if (message["type"] == type) return message;
+			const Json::Value message = parse(json);
+			if (message["type"].asString() == type) return message;
 		}
 	}
 	bool closed() { while (!readLine().empty()) {} return !mTimeout; }
@@ -227,10 +240,10 @@ TEST_F(Remote, AlarmLifeCycle)
 	EXPECT_EQ("", error("alarm.add", ALARM));
 	EXPECT_EQ("", error("alarm.add", ALARM)); // The response was lost: sent again
 	ASSERT_EQ(1u, state()["alarms"].size());
-	const Json expected = {{"id", "a-1"}, {"enabled", true}, {"unit", "unit1"}, {"hour", 7}, {"minute", 5}, {"type", "weekly"}, {"days", {"mon", "sat"}}, {"volume", 25}};
+	const Json::Value expected = parse(R"({"id":"a-1","enabled":true,"unit":"unit1","hour":7,"minute":5,"type":"weekly","days":["mon","sat"],"volume":25})");
 	EXPECT_EQ(expected, state()["alarms"][0]);
 
-	EXPECT_EQ("", error("alarm.update", {{"id", "a-1"}, {"enabled", false}, {"type", "once_loud"}}));
+	EXPECT_EQ("", error("alarm.update", R"({"id":"a-1","enabled":false,"type":"once_loud"})"));
 	{
 		// Must survive a restart, with the same id
 		App::AlarmManager restarted(ALARM_FILE, {"unit1"}, mWatchdog, mClock);
@@ -245,46 +258,45 @@ TEST_F(Remote, AlarmLifeCycle)
 		EXPECT_EQ(5, alarms[0].mMinutes);
 	}
 
-	EXPECT_EQ("", error("alarm.delete", {{"id", "a-1"}}));
-	EXPECT_EQ("", error("alarm.delete", {{"id", "a-1"}}));
+	EXPECT_EQ("", error("alarm.delete", R"({"id":"a-1"})"));
+	EXPECT_EQ("", error("alarm.delete", R"({"id":"a-1"})"));
 	EXPECT_EQ(0u, state()["alarms"].size());
-	EXPECT_EQ("not_found", error("alarm.update", {{"id", "a-1"}, {"enabled", true}}));
+	EXPECT_EQ("not_found", error("alarm.update", R"({"id":"a-1","enabled":true})"));
 }
 
 TEST_F(Remote, WrongValuesChangeNothing)
 {
 	ASSERT_EQ("", error("alarm.add", ALARM));
-	const Json before = state();
-	const std::vector<Json> wrong = {
-		{{"hour", 24}}, {{"hour", -1}}, {{"hour", "7"}}, {{"hour", 1.5}}, {{"hour", 1e300}}, {{"hour", 18446744073709551615u}}, {{"minute", 60}},
-		{{"volume", 0}}, {{"volume", 100}}, {{"type", "D"}}, {{"days", "mon"}}, {{"days", {"mon", 3}}}, {{"enabled", 1}}, {{"unit", nullptr}}
+	const Json::Value before = state();
+	const std::vector<std::string> wrongFields = {
+		R"("hour":24)", R"("hour":-1)", R"("hour":"7")", R"("hour":1.5)", R"("hour":1e300)", R"("hour":18446744073709551615)", R"("minute":60)",
+		R"("volume":0)", R"("volume":100)", R"("type":"D")", R"("days":"mon")", R"("days":["mon",3])", R"("unit":null)"
 	};
-	for (const Json& change : wrong)
+	for (const std::string& field : wrongFields)
 	{
-		Json args = {{"id", "a-1"}, {"enabled", false}};
-		args.update(change);
-		EXPECT_EQ("invalid_argument", error("alarm.update", args)) << change;
+		EXPECT_EQ("invalid_argument", error("alarm.update", R"({"id":"a-1","enabled":false,)" + field + "}")) << field;
 	}
-	EXPECT_EQ("unknown_unit", error("alarm.update", {{"id", "a-1"}, {"unit", "kitchen"}}));
-	EXPECT_EQ("invalid_argument", error("alarm.add", {{"id", "a-2"}, {"hour", 7}, {"minute", 5}}));
-	EXPECT_EQ("invalid_argument", error("alarm.add", {{"id", "<a>"}, {"hour", 7}, {"minute", 5}, {"type", "weekly"}}));
+	EXPECT_EQ("invalid_argument", error("alarm.update", R"({"id":"a-1","hour":8,"enabled":1})"));
+	EXPECT_EQ("unknown_unit", error("alarm.update", R"({"id":"a-1","unit":"kitchen"})"));
+	EXPECT_EQ("invalid_argument", error("alarm.add", R"({"id":"a-2","hour":7,"minute":5})"));
+	EXPECT_EQ("invalid_argument", error("alarm.add", R"({"id":"<a>","hour":7,"minute":5,"type":"weekly"})"));
 	EXPECT_EQ("unknown_command", error("reboot"));
-	for (const std::string text : {"", "[]", "3", "{\"cmd\":", "{\"cmd\":5}", "{}", "{\"cmd\":\"ping\",\"args\":[]}"})
+	for (const std::string& text : std::vector<std::string>{"", "[]", "3", "{\"cmd\":", "{\"cmd\":5}", "{}", "{\"cmd\":\"ping\",\"args\":[]}", "{\"cmd\":\"ping\"} x", "{\"a\":" + std::string(5000, '[')})
 	{
-		EXPECT_FALSE(Json::parse(mControl.handleRequest(text))["ok"].get<bool>()) << text;
+		EXPECT_FALSE(parse(mControl.handleRequest(text))["ok"].asBool()) << text;
 	}
 	EXPECT_EQ(before, state());
 }
 
 TEST_F(Remote, MaximumNumberOfAlarms)
 {
-	Json alarm = ALARM;
+	Json::Value alarm = parse(ALARM);
 	for (int i = 0; i < 50; ++i)
 	{
 		alarm["id"] = "n" + std::to_string(i);
-		ASSERT_EQ("", error("alarm.add", alarm));
+		ASSERT_EQ("", error("alarm.add", Hardware::jsonToText(alarm)));
 	}
-	EXPECT_EQ("", error("alarm.add", alarm));
+	EXPECT_EQ("", error("alarm.add", Hardware::jsonToText(alarm)));
 	EXPECT_EQ("too_many_alarms", error("alarm.add", ALARM));
 }
 
@@ -296,22 +308,22 @@ TEST_F(Remote, BusyWhileAClockIsEditing)
 	ASSERT_NE(nullptr, editList);
 	editList->push_back(App::Alarm());
 
-	EXPECT_TRUE(state()["alarmsLocked"].get<bool>());
+	EXPECT_TRUE(state()["alarmsLocked"].asBool());
 	EXPECT_EQ(1u, state()["alarms"].size());
-	EXPECT_EQ("busy", error("alarm.delete", {{"id", "a-1"}}));
+	EXPECT_EQ("busy", error("alarm.delete", R"({"id":"a-1"})"));
 
 	mManager.saveAlarms("unit1");
-	EXPECT_FALSE(state()["alarmsLocked"].get<bool>());
+	EXPECT_FALSE(state()["alarmsLocked"].asBool());
 	ASSERT_EQ(2u, state()["alarms"].size());
-	EXPECT_NE("", state()["alarms"][1]["id"]); // Made on the clock: also has an id
+	EXPECT_NE("", state()["alarms"][1]["id"].asString()); // Made on the clock: also has an id
 }
 
 TEST_F(Remote, SaveFailureChangesNothing)
 {
 	App::AlarmManager manager("does-not-exist/alarms.xml", {"unit1"}, mWatchdog, mClock);
 	App::RemoteControl control(manager, mRegistry, "test");
-	const Json response = Json::parse(control.handleRequest(Json{{"cmd", "alarm.add"}, {"args", ALARM}}.dump()));
-	EXPECT_EQ("save_failed", response["error"]["code"]);
+	const Json::Value response = parse(control.handleRequest(R"({"cmd":"alarm.add","args":)" + ALARM + "}"));
+	EXPECT_EQ("save_failed", response["error"]["code"].asString());
 	bool editing;
 	EXPECT_EQ(0u, manager.alarms(editing).size());
 }
@@ -338,26 +350,26 @@ TEST(RemoteAlarms, OldFileGetsPermanentIds)
 
 TEST_F(Remote, RadioAndLight)
 {
-	EXPECT_EQ("", error("radio.set", {{"unit", "unit1"}, {"on", true}, {"volume", 12}}));
-	EXPECT_EQ("", error("light.set", {{"unit", "unit1"}, {"on", true}, {"brightness", 80}}));
-	const Json unit = state()["units"][0];
-	EXPECT_EQ(true, unit["radio"]["on"]);
-	EXPECT_EQ(12, unit["radio"]["volume"]);
-	EXPECT_EQ(true, unit["light"]["on"]);
-	EXPECT_EQ(80, unit["light"]["brightness"]);
+	EXPECT_EQ("", error("radio.set", R"({"unit":"unit1","on":true,"volume":12})"));
+	EXPECT_EQ("", error("light.set", R"({"unit":"unit1","on":true,"brightness":80})"));
+	const Json::Value unit = state()["units"][0];
+	EXPECT_TRUE(unit["radio"]["on"].asBool());
+	EXPECT_EQ(12, unit["radio"]["volume"].asInt());
+	EXPECT_TRUE(unit["light"]["on"].asBool());
+	EXPECT_EQ(80, unit["light"]["brightness"].asInt());
 
-	EXPECT_EQ("unit_not_connected", error("radio.set", {{"unit", "unit2"}, {"on", true}}));
-	EXPECT_EQ(false, state()["units"][1]["connected"]);
-	EXPECT_TRUE(state()["units"][1]["radio"].is_null());
+	EXPECT_EQ("unit_not_connected", error("radio.set", R"({"unit":"unit2","on":true})"));
+	EXPECT_FALSE(state()["units"][1]["connected"].asBool());
+	EXPECT_TRUE(state()["units"][1]["radio"].isNull());
 
 	mUnit.mStatus.mClockState = App::ClockState::clkAlarm;
-	EXPECT_EQ("ringing", state()["units"][0]["alarmState"]);
-	EXPECT_EQ("alarm_active", error("radio.set", {{"unit", "unit1"}, {"on", false}}));
-	EXPECT_EQ("", error("radio.set", {{"unit", "unit1"}, {"volume", 20}}));
+	EXPECT_EQ("ringing", state()["units"][0]["alarmState"].asString());
+	EXPECT_EQ("alarm_active", error("radio.set", R"({"unit":"unit1","on":false})"));
+	EXPECT_EQ("", error("radio.set", R"({"unit":"unit1","volume":20})"));
 
 	mUnit.mStatus.mHasLight = false;
-	EXPECT_EQ("no_light", error("light.set", {{"unit", "unit1"}, {"on", true}}));
-	EXPECT_TRUE(state()["units"][0]["light"].is_null());
+	EXPECT_EQ("no_light", error("light.set", R"({"unit":"unit1","on":true})"));
+	EXPECT_TRUE(state()["units"][0]["light"].isNull());
 }
 
 TEST(RemoteConfig, Settings)
@@ -381,39 +393,39 @@ TEST(RemoteConfig, Settings)
 TEST_F(RemoteTcp, LoginStateAndCommand)
 {
 	TestClient client(mServer.port());
-	ASSERT_EQ("welcome", client.login(PASSWORD)["type"]);
-	EXPECT_EQ(false, client.readMessage("state")["state"]["units"][0]["radio"]["on"]);
+	ASSERT_EQ("welcome", client.login(PASSWORD)["type"].asString());
+	EXPECT_FALSE(client.readMessage("state")["state"]["units"][0]["radio"]["on"].asBool());
 
-	client.write(client.request("radio.set", {{"unit", "unit1"}, {"on", true}}));
-	EXPECT_EQ(true, client.readMessage("response")["ok"]);
+	client.write(client.request("radio.set", R"({"unit":"unit1","on":true})"));
+	EXPECT_TRUE(client.readMessage("response")["ok"].asBool());
 	// Without asking
-	EXPECT_EQ(true, client.readMessage("state")["state"]["units"][0]["radio"]["on"]);
+	EXPECT_TRUE(client.readMessage("state")["state"]["units"][0]["radio"]["on"].asBool());
 
 	// Received in pieces, and two at once
 	const std::string ping = client.request("ping");
 	client.write(ping.substr(0, 40));
 	sleepMs(100);
 	client.write(ping.substr(40) + client.request("ping"));
-	EXPECT_EQ(true, client.readMessage("response")["ok"]);
-	EXPECT_EQ(true, client.readMessage("response")["ok"]);
+	EXPECT_TRUE(client.readMessage("response")["ok"].asBool());
+	EXPECT_TRUE(client.readMessage("response")["ok"].asBool());
 }
 
 TEST_F(RemoteTcp, WrongLogin)
 {
 	TestClient client(mServer.port());
-	EXPECT_EQ("wrong_password", client.login("correct-horse-batterx")["code"]);
+	EXPECT_EQ("wrong_password", client.login("correct-horse-batterx")["code"].asString());
 	EXPECT_TRUE(client.closed());
 
 	TestClient garbage(mServer.port());
 	garbage.readLine();
 	garbage.write("GET / HTTP/1.1\r\n\r\n");
-	EXPECT_EQ("invalid_login", Json::parse(garbage.readLine())["code"]);
+	EXPECT_EQ("invalid_login", parse(garbage.readLine())["code"].asString());
 	EXPECT_TRUE(garbage.closed());
 
 	TestClient tooLong(mServer.port());
 	tooLong.readLine();
 	tooLong.write(std::string(2000, 'x'));
-	EXPECT_EQ("line_too_long", Json::parse(tooLong.readLine())["code"]);
+	EXPECT_EQ("line_too_long", parse(tooLong.readLine())["code"].asString());
 }
 
 TEST_F(RemoteTcp, ChangedOrRepeatedMessage)
@@ -421,19 +433,19 @@ TEST_F(RemoteTcp, ChangedOrRepeatedMessage)
 	{
 		TestClient client(mServer.port());
 		client.login(PASSWORD);
-		std::string message = client.request("radio.set", {{"unit", "unit1"}, {"on", true}});
+		std::string message = client.request("radio.set", R"({"unit":"unit1","on":true})");
 		message[message.size() - 5] = 'X';
 		client.write(message);
-		EXPECT_EQ("invalid_mac", client.readMessage("response")["code"]);
+		EXPECT_EQ("invalid_mac", client.readMessage("response")["code"].asString());
 		EXPECT_FALSE(mUnit.mStatus.mRadioOn);
 	}
 	TestClient client(mServer.port());
 	client.login(PASSWORD);
 	const std::string message = client.request("ping");
 	client.write(message);
-	EXPECT_EQ(true, client.readMessage("response")["ok"]);
+	EXPECT_TRUE(client.readMessage("response")["ok"].asBool());
 	client.write(message);
-	EXPECT_EQ("invalid_mac", client.readMessage("response")["code"]);
+	EXPECT_EQ("invalid_mac", client.readMessage("response")["code"].asString());
 	EXPECT_TRUE(client.closed());
 }
 
@@ -448,7 +460,7 @@ TEST_F(RemoteTcp, SilentConnectionsAreClosed)
 	{
 		sleepMs(250);
 		active.write(active.request("ping"));
-		EXPECT_EQ(true, active.readMessage("response")["ok"]);
+		EXPECT_TRUE(active.readMessage("response")["ok"].asBool());
 	}
 	EXPECT_TRUE(silent.closed());
 	EXPECT_TRUE(noLogin.closed());
@@ -467,7 +479,7 @@ TEST_F(RemoteTcp, NewConnectionReplacesPrevious)
 	for (TestClient* client : {&otherPhone, &after})
 	{
 		client->write(client->request("ping"));
-		EXPECT_EQ(true, client->readMessage("response")["ok"]);
+		EXPECT_TRUE(client->readMessage("response")["ok"].asBool());
 	}
 }
 
@@ -477,7 +489,7 @@ TEST_F(RemoteTcp, ManyConnections)
 	std::list<TestClient> idle;
 	for (int i = 0; i < 20; ++i) idle.emplace_back(mServer.port());
 	TestClient client(mServer.port());
-	EXPECT_EQ("welcome", client.login(PASSWORD)["type"]);
+	EXPECT_EQ("welcome", client.login(PASSWORD)["type"].asString());
 }
 
 TEST_F(RemoteTcp, NoPasswordNoServer)

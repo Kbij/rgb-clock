@@ -11,6 +11,7 @@ target_include_directories(RgbClockLib PUBLIC ./src )
 target_link_libraries (RgbClockLib glog)
 target_link_libraries (RgbClockLib gflags)
 target_link_libraries (RgbClockLib tinyxml2)
+target_link_libraries (RgbClockLib jsoncpp)
 
 
 # Op de pc is er geen klok aangesloten: gebruik een gesimuleerde I2C-bus

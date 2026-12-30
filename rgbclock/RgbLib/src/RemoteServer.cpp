@@ -4,9 +4,10 @@
 
 #include "RemoteServer.h"
 #include "RemoteControl.h"
+#include "lib/JsonText.h"
 #include "lib/Sha256.h"
 
-#include <nlohmann/json.hpp>
+#include <json/json.h>
 #include <glog/logging.h>
 #include <algorithm>
 #include <arpa/inet.h>
@@ -47,10 +48,10 @@ bool isIdentifier(const std::string& text, size_t minLength, size_t maxLength)
 	});
 }
 
-std::string stringField(const nlohmann::json& json, const char* name)
+std::string stringField(const Json::Value& json, const char* name)
 {
-	const auto value = json.find(name);
-	return ((value != json.end()) && value->is_string()) ? value->get<std::string>() : "";
+	const Json::Value& value = json[name];
+	return value.isString() ? value.asString() : "";
 }
 
 // The number and the direction prevent that a message is repeated, removed or sent back
@@ -250,7 +251,11 @@ void RemoteServer::acceptClients()
 		added.mClosed = true;
 		return;
 	}
-	added.mOutput = nlohmann::json({{"type", "hello"}, {"protocol", PROTOCOL_VERSION}, {"nonce", added.mNonce}}).dump() + "\n";
+	Json::Value hello;
+	hello["type"] = "hello";
+	hello["protocol"] = PROTOCOL_VERSION;
+	hello["nonce"] = added.mNonce;
+	added.mOutput = Hardware::jsonToText(hello) + "\n";
 	flush(added);
 }
 
@@ -307,10 +312,15 @@ void RemoteServer::processLine(Client& client, const std::string& line)
 
 void RemoteServer::authenticate(Client& client, const std::string& line)
 {
-	const auto message = nlohmann::json::parse(line, nullptr, false);
-	const std::string clientId = message.is_object() ? stringField(message, "clientId") : "";
-	const std::string clientNonce = message.is_object() ? stringField(message, "nonce") : "";
-	const std::string mac = message.is_object() ? stringField(message, "mac") : "";
+	Json::Value login;
+	if (!Hardware::parseJsonObject(line, login))
+	{
+		fail(client, "invalid_login");
+		return;
+	}
+	const std::string clientId = stringField(login, "clientId");
+	const std::string clientNonce = stringField(login, "nonce");
+	const std::string mac = stringField(login, "mac");
 	if (!isIdentifier(clientId, 1, 64) || !isIdentifier(clientNonce, 32, 64))
 	{
 		fail(client, "invalid_login");
@@ -338,7 +348,10 @@ void RemoteServer::authenticate(Client& client, const std::string& line)
 	client.mSessionKey = Hardware::hmacSha256(mPassword, "session" + both);
 	client.mLastMessage = Clock::now();
 	LOG(INFO) << "Remote control: " << clientId << " connected from " << client.mAddress;
-	client.mOutput += nlohmann::json({{"type", "welcome"}, {"mac", Hardware::toHex(Hardware::hmacSha256(mPassword, "server" + both))}}).dump() + "\n";
+	Json::Value welcome;
+	welcome["type"] = "welcome";
+	welcome["mac"] = Hardware::toHex(Hardware::hmacSha256(mPassword, "server" + both));
+	client.mOutput += Hardware::jsonToText(welcome) + "\n";
 	flush(client);
 }
 
@@ -374,7 +387,10 @@ void RemoteServer::sendState()
 void RemoteServer::fail(Client& client, const std::string& code)
 {
 	VLOG(1) << "Remote control: closing " << client.mAddress << ", " << code;
-	client.mOutput += nlohmann::json({{"type", "error"}, {"code", code}}).dump() + "\n";
+	Json::Value error;
+	error["type"] = "error";
+	error["code"] = code;
+	client.mOutput += Hardware::jsonToText(error) + "\n";
 	client.mClosing = true;
 	flush(client);
 }
