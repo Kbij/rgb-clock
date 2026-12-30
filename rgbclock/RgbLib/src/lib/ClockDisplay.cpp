@@ -132,7 +132,7 @@ void ClockDisplay::radioDABUpdate(DABInfo rdsInfo)
 
 	// Receive Max is 0..100
 	mReceiveLevel = rdsInfo.ReceiveLevel;
-	VLOG(1) << "mReceiveLevel: " << mReceiveLevel;
+	VLOG(3) << "mReceiveLevel: " << mReceiveLevel;
 }
 
 void ClockDisplay::radioStateUpdate(RadioInfo radioInfo)

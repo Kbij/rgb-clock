@@ -183,7 +183,7 @@ void Radio::up(int step)
 	if ((mState == RadioState::PwrOn) && (mCurrentVolume < 99))
 	{
 		mCurrentVolume += 1;
-		VLOG(1) << "Volume: " << (int) mCurrentVolume;
+		VLOG(3) << "Volume: " << (int) mCurrentVolume;
 		writeRegisters();
 	}
 }
@@ -195,7 +195,7 @@ void Radio::down(int step)
 	if ((mState == RadioState::PwrOn) && (mCurrentVolume > 1))
 	{
 		mCurrentVolume -= 1;
-		VLOG(1) << "Volume: " << (int) mCurrentVolume;
+		VLOG(3) << "Volume: " << (int) mCurrentVolume;
 		writeRegisters();
 	}
 }

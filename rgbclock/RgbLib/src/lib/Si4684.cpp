@@ -391,7 +391,7 @@ DABComponentInfo Si4684::getComponentInfo(uint32_t serviceId, uint32_t component
 
 DigitalServiceData Si4684::getServiceData()
 {
-	VLOG(1) << "Get Service Data";
+	VLOG(3) << "Get Service Data";
 	DigitalServiceData serviceDataSize(sendCommand(SI468X_GET_DIGITAL_SERVICE_DATA, std::vector<uint8_t> ({0x01}), 20, WAIT_CTS));
 
 
@@ -415,7 +415,7 @@ void Si4684::getServiceInfo()
 
 DABRssiInfo Si4684::getRssi()
 {
-	VLOG(1) << "Get Rssi Info";
+	VLOG(3) << "Get Rssi Info";
 	auto result = DABRssiInfo(sendCommand(SI468X_TEST_GET_RSSI, std::vector<uint8_t> ({0x00}), 6, WAIT_CTS));
 	
 	return result;

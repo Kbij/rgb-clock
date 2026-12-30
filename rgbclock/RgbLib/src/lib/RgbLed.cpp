@@ -130,7 +130,7 @@ void RgbLed::hslToRgb()
         mGreen = g * MAX_RESOLUTION;
         mBlue = b * MAX_RESOLUTION;
     }
-	VLOG(1) << "HSL Converted to Red:" << (int) mRed << ", Green:"<< (int) mGreen << ", Blue:" << (int)mBlue;
+	VLOG(3) << "HSL Converted to Red:" << (int) mRed << ", Green:"<< (int) mGreen << ", Blue:" << (int)mBlue;
 //	LOG(INFO) << "Lum: " << mLum << ", mHue: " << mHue << ", mSat: " << mSat << ", R:" << (int) mRed << ", G:"<< (int) mGreen << ", B:" << (int)mBlue;
 }
 
