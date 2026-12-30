@@ -93,6 +93,8 @@ void MainboardControl::keyboardPressed(const KeyboardInfo& keyboardInfo)
 		return;
 	}
 
+	// All units share the relays
+	std::lock_guard<std::recursive_mutex> lk_guard(mBusMutex);
 	mRelaisBus[RL_U17] = keyboardInfo.mKeyInfo[KEY_REL1].mPressed;
 	mRelaisBus[RL_U16] = keyboardInfo.mKeyInfo[KEY_REL2].mPressed;
 	mRelaisBus[RL_U15] = keyboardInfo.mKeyInfo[KEY_REL3].mPressed;

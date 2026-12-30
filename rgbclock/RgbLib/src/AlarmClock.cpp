@@ -47,6 +47,7 @@ AlarmClock::AlarmClock(Hardware::I2C &i2c, Hardware::RTC &rtc, Hardware::DABRece
 AlarmClock::~AlarmClock()
 {
 	mAlarmManager.unRegisterAlarmObserver(this);
+	stopAlarmMaintenanceThread(); // After unregistering, nobody can start it again
 
 	mKeyboard.unRegisterKeyboardObserver(&mMainboardControl);
 	mKeyboard.unRegisterKeyboardObserver(&mRadio);

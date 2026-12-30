@@ -25,6 +25,9 @@ const int LONG_MASK = 0x80;
 const int LONG_MASKREPEAT = 0x100;
 const int MONITORED_KEYS = 9;
 
+// A disturbance on the long wires may not remove the unit immediately
+const int DETACH_AFTER_MS = 2000;
+
 // Reading shares the I2C bus with the displays, leave some margin
 const int READER_WATCHDOG_MS = 5000;
 // Switching off the radio waits for a running DAB tune, that takes several seconds
@@ -33,9 +36,11 @@ const int WORKER_WATCHDOG_MS = 20000;
 Keyboard::Keyboard(I2C &i2c, uint8_t address, Hardware::MainboardControl &mainboardControl) :
 	mI2C(i2c),
 	mAttached(true), // We assume it is attached
+	mVerifyChip(true),
+	mReadFailing(false),
+	mReadFailingSince(),
 	mAddress(address),
 	mMainboardControl(mainboardControl),
-	mKeyboardStateMutex(),
 	mKeyboardState(KeyboardState::stNormal),
 	mKeyHistory(0),
 	mReadThread(nullptr),
@@ -89,7 +94,6 @@ void Keyboard::unRegisterKeyboardObserver(KeyboardObserverIf *observer)
 
 void Keyboard::keyboardState(KeyboardState state)
 {
-    std::lock_guard<std::recursive_mutex> lk_guard(mKeyboardStateMutex);
 	mKeyboardState = state;
 }
 
@@ -268,6 +272,55 @@ void Keyboard::stopReadThread()
     }
 }
 
+bool Keyboard::readTouchStatus(uint16_t& touchStatus)
+{
+	if (!mAttached)
+	{
+		return false; // This unit will be removed
+	}
+
+	// Must read high and low byte in one read. No retries, the next read follows in 50 ms
+	bool success = mI2C.readData(mAddress, ELE0_ELE7_TOUCH_STATUS, touchStatus, 0);
+
+	if (success && mVerifyChip)
+	{
+		// The unit could have been without power. Then all its chips lost their settings
+		uint8_t electrodeConfig = 0;
+		success = mI2C.readData(mAddress, ELECTRODE_CONFIG, electrodeConfig, 0);
+		if (success && (electrodeConfig == 0))
+		{
+			LOG(ERROR) << "Keyboard chip was reset, the unit must be initialised again";
+			mAttached = false;
+			return false;
+		}
+		mVerifyChip = !success;
+	}
+
+	const auto now = std::chrono::steady_clock::now();
+	if (success)
+	{
+		if (mReadFailing)
+		{
+			LOG(WARNING) << "Keyboard reachable again after " << std::chrono::duration_cast<std::chrono::milliseconds>(now - mReadFailingSince).count() << " ms";
+			mReadFailing = false;
+		}
+		return true;
+	}
+
+	mVerifyChip = true;
+	if (!mReadFailing)
+	{
+		mReadFailing = true;
+		mReadFailingSince = now;
+	}
+	else if (now - mReadFailingSince > std::chrono::milliseconds(DETACH_AFTER_MS))
+	{
+		LOG(ERROR) << "Keyboard not reachable, the unit is no longer attached";
+		mAttached = false;
+	}
+	return false;
+}
+
 void Keyboard::readThread()
 {
 	pthread_setname_np(pthread_self(), "KeyboardReader");
@@ -284,8 +337,10 @@ void Keyboard::readThread()
 
         uint16_t keybValue = 0;
 
-        // Must read high and low byte in one read
-        mAttached = mAttached & mI2C.readData(mAddress, ELE0_ELE7_TOUCH_STATUS, keybValue);
+        if (!readTouchStatus(keybValue))
+        {
+        	continue; // Unknown is not the same as released, keep the key history
+        }
 
         std::vector<Hardware::KeyInfo> keyboardInfo(MONITORED_KEYS);
         bool stateChange = false;
@@ -340,19 +395,6 @@ void Keyboard::readThread()
 
         if (stateChange)
         {
-        	/*
-        	std::lock_guard<std::recursive_mutex> lk_guard1(mKeyboardObserversMutex);
-            std::lock_guard<std::recursive_mutex> lk_guard2(mKeyboardStateMutex);
-            auto initialKeyboardState = mKeyboardState;
-            for (auto observer : mKeyboardObservers)
-            {
-            	if (initialKeyboardState == mKeyboardState)
-            	{
-            		KeyboardInfo keyboard(keyboardInfo, mKeyboardState);
-                    observer->keyboardPressed(keyboard);
-            	}
-            }
-            */
 			std::lock_guard<std::mutex> lk_guard(mKeyboardQueueMutex);
     		KeyboardInfo keyboard(keyboardInfo, mKeyboardState);
         	mKeyboardQueue.push(keyboard);

@@ -19,10 +19,13 @@ Datum: 30 december 2026
 | 5: buildomgeving | opgelost, zie `bootstrap` |
 | 1: displaysnelheid, voorstel 1 en 2 | opgelost, nog te bevestigen op het toestel |
 | 3D: lamp | opgelost |
-| 4 | open |
+| 4: klok of lamp die wegvalt | opgelost, nog te bevestigen op het toestel |
 
 ### Extra gevonden en opgelost
 
+- **Alle alarmen geblokkeerd** als een klok wegviel terwijl ze in de alarmlijst zat. De editeermodus wordt nu vrijgegeven.
+- **Storing op de bus tijdens een aanraking** telde als loslaten, en kon een extra toetsdruk geven.
+- **Relais:** beide klokken stuurden ze aan zonder mutex.
 - **Verkeerd uur in zeldzame gevallen.** De displays en de alarmcontrole deelden via `localtime` hetzelfde geheugen. Ze gebruiken nu elk hun eigen kopie (`localtime_r`).
 - **Snooze werkte niet na 9 minuten alarm.** De teller werd pas na het uitzetten van de radio op 0 gezet. De alarmthread kon intussen denken dat de snoozetijd al om was, en het alarm meteen herstarten.
 - **Radio bleef intern aan na een alarm terwijl hij al speelde.** `pwrOn` telde dan dubbel, `pwrOff` maar één keer.
@@ -151,6 +154,8 @@ Door een zeldzame race bij het verlaten van de editeermodus kan `mCurrentEditor`
 
 ## 4. Andere fouten
 
+**Alle drie opgelost.** Een klok wordt nu pas verwijderd als ze langer dan 2 seconden onbereikbaar is, of als haar touchchip zijn instellingen kwijt is (stroom weggevallen). Ze wordt daarna vanzelf opnieuw aangemaakt. Valt een klok echt weg tijdens een alarm, dan start dat alarm niet opnieuw als ze terugkomt.
+
 - **Klok valt weg na één leesfout:** `mAttached` wordt nooit opnieuw `true` ([Keyboard.cpp:280](RgbLib/src/lib/Keyboard.cpp#L280)). Als de leespoging inclusief herhalingen mislukt, wordt de klok verwijderd.
 - **Ongeldige iterator:** na `erase(unit_it)` volgt nog `unit_it++` ([main.cpp:328](RgbApp/src/main.cpp#L328)). Hetzelfde gebeurt bij de lampen op regel 349.
 - **Alarmthread niet gestopt:** de destructor van `AlarmClock` stopt `mAlarmMaintenanceThread` niet.
@@ -195,4 +200,4 @@ Bibliotheken die het script ophaalt: gflags 2.2.2, glog 0.4.0, googletest 1.10.0
 5. ~~2: verspringen van de lijst~~ (gedaan)
 6. ~~1: displaysnelheid~~ (gedaan)
 7. ~~3D: deadlocks~~ (gedaan)
-8. 4: overige fouten
+8. ~~4: overige fouten~~ (gedaan)

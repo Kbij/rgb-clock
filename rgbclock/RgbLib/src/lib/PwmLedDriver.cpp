@@ -7,6 +7,8 @@
 
 #include "PwmLedDriver.h"
 #include "I2C.h"
+#include <chrono>
+#include <thread>
 #include <vector>
 #include <glog/logging.h>
 #include <iostream>
@@ -19,6 +21,7 @@ const uint8_t PRESCALER_REGISTER = 0xFE;
  *  Value = (25000000/(4096*2000)) - 1 = 2
  */
 const uint8_t PRESCALER_VALUE = 2;
+const int ATTACHED_ATTEMPTS = 3;
 namespace Hardware {
 
 PwmLedDriver::PwmLedDriver(I2C &i2c, uint8_t address):
@@ -105,10 +108,22 @@ void PwmLedDriver::pwmRGB(uint16_t red, uint16_t green, uint16_t blue)
 
 bool PwmLedDriver::isAttached()
 {
-	uint8_t prescaler;
-	mI2C.readData(mAddress, PRESCALER_REGISTER, prescaler);
+	// A short disturbance on the bus may not remove the light
+	for (int attempt = 0; attempt < ATTACHED_ATTEMPTS; ++attempt)
+	{
+		if (attempt > 0)
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(50));
+		}
 
-	return (prescaler >= (PRESCALER_VALUE -1)) && (prescaler <= (PRESCALER_VALUE + 1));
+		uint8_t prescaler = 0;
+		if (mI2C.readData(mAddress, PRESCALER_REGISTER, prescaler)
+			&& (prescaler >= (PRESCALER_VALUE -1)) && (prescaler <= (PRESCALER_VALUE + 1)))
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 void PwmLedDriver::init()

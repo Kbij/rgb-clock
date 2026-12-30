@@ -95,6 +95,8 @@ ClockDisplay::~ClockDisplay()
 {
 	mKeyboard.unRegisterKeyboardObserver(this);
 	stopRefreshThread();
+	// When this unit was editing: leave the edit mode, otherwise all alarms remain blocked
+	mAlarmManager.saveAlarms(mUnitName);
 	mLCDisplay->clearGraphicDisplay();
 	mLCDisplay->refresh();
 	delete mLCDisplay;

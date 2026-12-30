@@ -13,6 +13,7 @@
 #include <stdint.h>
 #include <mutex>
 #include <atomic>
+#include <chrono>
 #include <thread>
 #include <set>
 #include <memory>
@@ -40,6 +41,7 @@ private:
 	void startReadThread();
 	void stopReadThread();
 	void readThread();
+	bool readTouchStatus(uint16_t& touchStatus);
 
 	void startKeyboardWorkerThread();
 	void stopKeyboardWorkerThread();
@@ -54,10 +56,13 @@ private:
 
 	I2C &mI2C;
 	std::atomic_bool mAttached;
+	// Only used by the read thread
+	bool mVerifyChip;
+	bool mReadFailing;
+	std::chrono::steady_clock::time_point mReadFailingSince;
 	const uint8_t mAddress;
     Hardware::MainboardControl &mMainboardControl;
-	std::recursive_mutex mKeyboardStateMutex;
-	KeyboardState mKeyboardState;
+	std::atomic<KeyboardState> mKeyboardState;
 	std::vector<uint16_t> mKeyHistory;
     std::unique_ptr<std::thread> mReadThread;
     std::atomic_bool mReadThreadRunning;

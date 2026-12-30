@@ -328,9 +328,12 @@ int main (int argc, char* argv[])
 						}
 
 						LOG(ERROR) << "Deleting the clock unit";
-						startedUnits.erase(unit_it);
+						unit_it = startedUnits.erase(unit_it);
 					}
-					unit_it++;
+					else
+					{
+						++unit_it;
+					}
 				}
 
 
@@ -349,10 +352,12 @@ int main (int argc, char* argv[])
 							clockUnit->second->unRegisterLight(light_it->second.get());
 						}
 						LOG(ERROR) << "Deleting the light";
-						startedLights.erase(light_it);
+						light_it = startedLights.erase(light_it);
 					}
-
-					light_it++;
+					else
+					{
+						++light_it;
+					}
 				}
 
 
