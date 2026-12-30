@@ -30,7 +30,7 @@ In `settings.xml`, binnen `<settings>`:
 - Neem een lang willekeurig wachtwoord, bijvoorbeeld van `openssl rand -hex 16`.
 - Herstart de klok na een wijziging.
 
-De klok automatisch vinden kan met mDNS (Android: `NsdManager`), service `_rgbclock._tcp`. Daarvoor moet op de Pi `avahi-daemon` draaien, met [dit bestand](../linux/Stretch/etc/avahi/services/rgbclock.service) in `/etc/avahi/services/`. Dat is nog niet op het toestel getest. **De app moet dus altijd ook een adres laten intikken**, en het laatst werkende adres onthouden.
+De klok automatisch vinden kan met mDNS (Android: `NsdManager`), service `_rgbclock._tcp`. Daarvoor moet op de Pi `avahi-daemon` draaien, met [dit bestand](../linux/Stretch/etc/avahi/services/rgbclock.service) in `/etc/avahi/services/`. De klok luistert **alleen op IPv4**: negeer IPv6-adressen, ook als `rgbclock.local` er een oplevert. mDNS werkt niet op elk netwerk. **De app moet dus altijd ook een adres laten intikken**, en het laatst werkende adres onthouden.
 
 ## 3. Verbinding
 

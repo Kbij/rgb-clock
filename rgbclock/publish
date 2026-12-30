@@ -1,0 +1,99 @@
+#!/bin/bash
+#
+# Bouwt RgbClock voor de Raspberry Pi en zet het daar in gebruik.
+#
+#   ./publish                         bouwt en publiceert naar pi@rgbclock.local
+#   ./publish pi@192.168.1.20         naar een ander adres
+#   ./publish --no-build [adres]      publiceert bin-arm/RgbClock zonder te bouwen
+#   ./publish --rollback [adres]      zet de vorige versie terug
+#
+# Andere plaats of service: RGBCLOCK_PATH=/home/pi/RgbClock RGBCLOCK_SERVICE=rgbclock ./publish
+#
+# Kopieren gebeurt terwijl de klok nog loopt; ze staat maar even stil. De vorige versie blijft staan als
+# RgbClock.previous, en komt vanzelf terug als de nieuwe niet start.
+
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+binary=$root/bin-arm/RgbClock
+path=${RGBCLOCK_PATH:-/home/pi/RgbClock}
+service=${RGBCLOCK_SERVICE:-rgbclock}
+target=pi@rgbclock.local
+build=yes
+mode=install
+
+die() { echo "FOUT: $*" >&2; exit 1; }
+
+for arg in "$@"; do
+	case $arg in
+		--no-build) build=no ;;
+		--rollback) mode=rollback; build=no ;;
+		-h|--help) sed -n '3,14s/^# \{0,1\}//p' "$0"; exit 0 ;;
+		-*) die "onbekende optie '$arg'" ;;
+		*) target=$arg ;;
+	esac
+done
+
+[ "$build" = no ] || "$root/bootstrap" arm
+
+# Een verbinding voor alles: een eventueel wachtwoord is maar een keer nodig
+control=$(mktemp -d)
+ssh_options=(-o ConnectTimeout=10 -o ServerAliveInterval=5 -o ControlMaster=auto -o ControlPersist=60 -o "ControlPath=$control/ssh")
+cleanup() {
+	ssh "${ssh_options[@]}" -O exit "$target" 2>/dev/null || true
+	rm -rf "$control"
+}
+trap cleanup EXIT
+
+if [ "$mode" = install ]; then
+	[ -f "$binary" ] || die "$binary bestaat niet"
+	echo "== Kopieren naar $target:$path.new"
+	scp -C "${ssh_options[@]}" "$binary" "$target:$path.new"
+	checksum=$(sha256sum < "$binary" | cut -d' ' -f1)
+	# Controleren voordat de klok stopt: volledig aangekomen, en start op deze Pi
+	ssh "${ssh_options[@]}" "$target" "echo '$checksum  $path.new' | sha256sum -c --quiet && chmod 755 '$path.new' && '$path.new' --version" \
+		|| die "de nieuwe versie werkt niet op de Pi; er is niets gewijzigd"
+fi
+
+# Draait op de Pi als root
+installer=$(cat <<'EOF'
+path=$1 service=$2 mode=$3
+running() { # Moet blijven draaien: bij een fout in de instellingen stopt het programma meteen weer
+	systemctl start "$service" || return 1
+	for i in 1 2 3 4 5 6 7 8 9 10; do
+		sleep 1
+		systemctl is-active --quiet "$service" || return 1
+	done
+}
+if [ "$mode" = rollback ]; then
+	[ -f "$path.previous" ] || { echo "Er is geen vorige versie"; exit 1; }
+	cp -p "$path.previous" "$path.new" || exit 1
+fi
+if [ -f "$path" ]; then
+	cp -p "$path" "$path.old" || exit 1
+fi
+systemctl stop "$service" || { echo "Service $service kan niet stoppen"; rm -f "$path.old"; systemctl start "$service"; exit 1; }
+mv -f "$path.new" "$path" && sync
+if running; then
+	[ ! -f "$path.old" ] || mv -f "$path.old" "$path.previous"
+	echo "Service $service draait"
+	exit 0
+fi
+echo "De nieuwe versie start niet:"
+systemctl status "$service" --no-pager 2>&1 | tail -n 15
+[ -f "$path.old" ] || exit 1
+systemctl stop "$service"
+mv -f "$path.old" "$path" && sync
+if running; then echo "De vorige versie draait weer"; else echo "OPGELET: ook de vorige versie start niet"; fi
+exit 1
+EOF
+)
+
+echo "== Service $service stoppen, vervangen en starten"
+# setsid en een logbestand: als de wifi nu wegvalt, moet de Pi dit toch afwerken. Anders blijft de wekker uit.
+log=/tmp/rgbclock-publish.log
+command="sudo setsid -w bash -c $(printf '%q' "exec > $log 2>&1 < /dev/null; $installer") publish $(printf '%q ' "$path" "$service" "$mode"); result=\$?; cat $log; exit \$result"
+ssh -t "${ssh_options[@]}" "$target" "$command" || die "publiceren mislukt. Verbinding weg? Kijk dan op de Pi in $log"
+
+echo "== Klaar"
+ssh "${ssh_options[@]}" "$target" "'$path' --version"
