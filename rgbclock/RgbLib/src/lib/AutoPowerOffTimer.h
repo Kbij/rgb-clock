@@ -30,6 +30,7 @@ private:
 
 	void startAutoOffThread(int minutes);
 	void stopAutoOffThread();
+	void joinAutoOffThread(); // mThreadMutex must be locked
 	void autoOffThread(int minutes);
 
 };

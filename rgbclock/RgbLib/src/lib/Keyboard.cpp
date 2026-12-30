@@ -25,6 +25,11 @@ const int LONG_MASK = 0x80;
 const int LONG_MASKREPEAT = 0x100;
 const int MONITORED_KEYS = 9;
 
+// Reading shares the I2C bus with the displays, leave some margin
+const int READER_WATCHDOG_MS = 5000;
+// Switching off the radio waits for a running DAB tune, that takes several seconds
+const int WORKER_WATCHDOG_MS = 20000;
+
 Keyboard::Keyboard(I2C &i2c, uint8_t address, Hardware::MainboardControl &mainboardControl) :
 	mI2C(i2c),
 	mAttached(true), // We assume it is attached
@@ -40,7 +45,8 @@ Keyboard::Keyboard(I2C &i2c, uint8_t address, Hardware::MainboardControl &mainbo
 	mKeyboardWorkerRunning(false),
 	mKeyboardWorkerThread(),
 	mKeyboardQueue(),
-	mKeyboardQueueMutex()
+	mKeyboardQueueMutex(),
+	mWorkerFeeder()
 {
 	mI2C.registerAddress(address, "MPR121");
 	mKeyHistory.resize(MONITORED_KEYS, 0); // Monitoring 9 Keys
@@ -52,10 +58,12 @@ Keyboard::Keyboard(I2C &i2c, uint8_t address, Hardware::MainboardControl &mainbo
 Keyboard::~Keyboard()
 {
 	LOG(INFO) << "Keyboard destructor";
-	mMainboardControl.removePromise(this);
 
+	// First stop the thread, otherwise it can still make a new promise
 	stopReadThread();
+	mMainboardControl.removePromise(this);
 	stopKeyboardWorkerThread();
+	mMainboardControl.removePromise(&mWorkerFeeder);
 	LOG(INFO) << "Keyboard destructor exit";
 }
 
@@ -266,7 +274,7 @@ void Keyboard::readThread()
 
 	std::this_thread::sleep_for(std::chrono::milliseconds(2000));
 
-	mMainboardControl.promiseWatchdog(this, 500);
+	mMainboardControl.promiseWatchdog(this, READER_WATCHDOG_MS);
 
     while (mReadThreadRunning == true)
     {
@@ -380,11 +388,12 @@ void Keyboard::keyboardWorkerThread()
 	std::this_thread::sleep_for(std::chrono::milliseconds(2000));
 
 	// Radio off can take some time (processed from in this thread)
-	mMainboardControl.promiseWatchdog(this, 5000);
+	mMainboardControl.promiseWatchdog(&mWorkerFeeder, WORKER_WATCHDOG_MS);
 
     while (mKeyboardWorkerRunning == true)
     {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        mMainboardControl.signalWatchdog(&mWorkerFeeder);
 
         // Lock the queue for a minimal of time
     	int queueSize = 0;
@@ -394,6 +403,7 @@ void Keyboard::keyboardWorkerThread()
         }
     	while (queueSize > 0)
     	{
+    		mMainboardControl.signalWatchdog(&mWorkerFeeder);
     		KeyboardInfo keyboardInfo;
     		{
     			std::lock_guard<std::mutex> lk_guard(mKeyboardQueueMutex);

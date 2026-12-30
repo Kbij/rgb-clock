@@ -14,6 +14,7 @@
 #include "LCDisplayIf.h"
 #include "LCDisplay.h"
 #include "FastLCDisplay.h"
+#include <algorithm>
 #include <sstream>
 #include <glog/logging.h>
 #include <iostream>
@@ -76,7 +77,9 @@ ClockDisplay::ClockDisplay(I2C &i2c, RTC &rtc, Keyboard& keyboard, App::AlarmMan
 	mConfirmDelete(false),
 	mClockState(App::ClockState::clkNormal),
 	mUpdateEditDisplay(false),
-	mEditAlarmsTimer(0)
+	mEditAlarmsTimer(0),
+	mEditMutex(),
+	mClearEditDisplay(false)
 {
 	mLCDisplay = new LCDisplay(i2c, unitConfig.mLCD);
 //	mLCDisplay = new FastLCDisplay(i2c, 0x04); // ATmega display board (branch atmega-display-driver)
@@ -133,6 +136,9 @@ void ClockDisplay::keyboardPressed(const KeyboardInfo& keyboardInfo)
 {
 	mBackLight.signalUserActivity();
 
+	// Only change the state here; drawing is done by the refresh thread
+	std::lock_guard<std::mutex> lk_guard(mEditMutex);
+
 	if (keyboardInfo.mKeyInfo[KEY_LEFT].mLongPress && !(keyboardInfo.mKeyInfo[KEY_LEFT].mRepeat))
 	{
 		if (keyboardInfo.mState == KeyboardState::stNormal)
@@ -142,10 +148,11 @@ void ClockDisplay::keyboardPressed(const KeyboardInfo& keyboardInfo)
 			{
 				mKeyboard.keyboardState(KeyboardState::stAlarmEdit);
 				mAlarmEditIndex = 0;
-				mDisplayState = DisplayState::stEditAlarms;
 				mEditState = EditState::edListAlarms;
 				mEditPos = EditPos::posEnable;
+				mEditAlarmsTimer = EDIT_TIMEOUT_MILLISECONDS;
 				mUpdateEditDisplay = true;
+				mDisplayState = DisplayState::stEditAlarms;
 			}
 		}
 		else
@@ -158,7 +165,7 @@ void ClockDisplay::keyboardPressed(const KeyboardInfo& keyboardInfo)
 	if (mDisplayState == DisplayState::stEditAlarms)
 	{
 		mEditAlarmsTimer = EDIT_TIMEOUT_MILLISECONDS;
-		App::AlarmList* alarms = mAlarmManager.editAlarms(mUnitName);
+		App::AlarmList* alarms = mAlarmManager.alarmsInEdit(mUnitName);
 		if (alarms)
 		{
 			if (mEditState == EditState::edListAlarms)
@@ -167,7 +174,7 @@ void ClockDisplay::keyboardPressed(const KeyboardInfo& keyboardInfo)
 					&& (mAlarmEditIndex < alarms->size()))
 				{
 					LOG(INFO) << "Confirm delete";
-					mLCDisplay->rectangle(0, 0, 163, 63, false, true);
+					mClearEditDisplay = true;
 					mEditState = EditState::edConfirmDelete;
 					mConfirmDelete = false;
 
@@ -188,7 +195,7 @@ void ClockDisplay::keyboardPressed(const KeyboardInfo& keyboardInfo)
 					mEditState = EditState::edEditAlarm;
 
 					// going from list alarm to edit individual alarm; clear screen
-					mLCDisplay->rectangle(0, 0, 163, 63, false, true);
+					mClearEditDisplay = true;
 
 					mUpdateEditDisplay = true;
 					return;
@@ -670,76 +677,100 @@ void ClockDisplay::keyboardPressed(const KeyboardInfo& keyboardInfo)
 
 void ClockDisplay::updateEditDisplay()
 {
-	App::AlarmList* alarms = mAlarmManager.editAlarms(mUnitName);
-	if (alarms)
+	// Copy everything, and release the mutex before drawing: drawing is slow and keys must not wait for it
+	App::AlarmList alarms;
+	EditState editState;
+	EditPos editPos;
+	unsigned int alarmEditIndex;
+	bool confirmDelete;
+	bool clearDisplay;
 	{
-		if (mEditState == EditState::edListAlarms)
+		std::lock_guard<std::mutex> lk_guard(mEditMutex);
+		App::AlarmList* currentAlarms = mAlarmManager.alarmsInEdit(mUnitName);
+		if (!currentAlarms)
 		{
-			mLCDisplay->rectangle(0, 0, 163, 63, false, true);
-			unsigned int alarmIndex = mAlarmEditIndex;
-			int line = 0;
-			mLCDisplay->writeGraphicText(0, 0, ">", FontType::Terminal8);
-			while (alarmIndex < alarms->size() && (line < 3))
-			{
-				auto alarm = (*alarms)[alarmIndex];
-				writeAlarm(line,alarm);
-				++line;
-				++alarmIndex;
-			}
-			mLCDisplay->writeGraphicText(POS_UNITNAME, line * LINESPACING, "Nieuw alarm                   ", FontType::Terminal8);
-
+			return;
 		}
-		if (mEditState == EditState::edConfirmDelete)
+		alarms = *currentAlarms;
+		editState = mEditState;
+		editPos = mEditPos;
+		alarmEditIndex = mAlarmEditIndex;
+		confirmDelete = mConfirmDelete;
+		clearDisplay = mClearEditDisplay;
+		mClearEditDisplay = false;
+	}
+
+	if (clearDisplay)
+	{
+		mLCDisplay->rectangle(0, 0, 163, 63, false, true);
+	}
+
+	if (editState == EditState::edListAlarms)
+	{
+		mLCDisplay->rectangle(0, 0, 163, 63, false, true);
+		unsigned int alarmIndex = alarmEditIndex;
+		int line = 0;
+		mLCDisplay->writeGraphicText(0, 0, ">", FontType::Terminal8);
+		while (alarmIndex < alarms.size() && (line < 3))
 		{
-			int carretPos = mConfirmDelete ? 34: 86;
-			mLCDisplay->writeGraphicText(20, 8, "Alarm verwijderen ?", FontType::Terminal8);
-			mLCDisplay->writeGraphicText(20, 16, "  Ja      Nee", FontType::Terminal8);
-			mLCDisplay->writeGraphicText(0, 24, "                                       ", FontType::Terminal8);
-			mLCDisplay->writeGraphicText(carretPos, 24, "^", FontType::Terminal8);
-
+			auto alarm = alarms[alarmIndex];
+			writeAlarm(line,alarm);
+			++line;
+			++alarmIndex;
 		}
-		if (mEditState == EditState::edEditAlarm)
+		mLCDisplay->writeGraphicText(POS_UNITNAME, line * LINESPACING, "Nieuw alarm                   ", FontType::Terminal8);
+
+	}
+	if (editState == EditState::edConfirmDelete)
+	{
+		int carretPos = confirmDelete ? 34: 86;
+		mLCDisplay->writeGraphicText(20, 8, "Alarm verwijderen ?", FontType::Terminal8);
+		mLCDisplay->writeGraphicText(20, 16, "  Ja      Nee", FontType::Terminal8);
+		mLCDisplay->writeGraphicText(0, 24, "                                       ", FontType::Terminal8);
+		mLCDisplay->writeGraphicText(carretPos, 24, "^", FontType::Terminal8);
+
+	}
+	if ((editState == EditState::edEditAlarm) && (alarmEditIndex < alarms.size()))
+	{
+		auto alarm = alarms[alarmEditIndex];
+		writeAlarm(0,alarm);
+		mLCDisplay->rectangle(0, 8, 163, 63, false, true);
+
+		int carretPos = 0;
+		switch (editPos)
 		{
-			auto alarm = (*alarms)[mAlarmEditIndex];
-			writeAlarm(0,alarm);
-			mLCDisplay->rectangle(0, 8, 163, 63, false, true);
-
-			int carretPos = 0;
-			switch (mEditPos)
-			{
-				case EditPos::posEnable: carretPos = POS_ENABLE;
-					break;
-				case EditPos::posUnit: carretPos = POS_UNITNAME;
-					break;
-				case EditPos::posHourT: carretPos = POS_HOUR_T;
-					break;
-				case EditPos::posHourE: carretPos = POS_HOUR_E;
-					break;
-				case EditPos::posMinT: carretPos = POS_MIN_T;
-					break;
-				case EditPos::posMinE: carretPos = POS_MIN_E;
-					break;
-				case EditPos::posOneTime: carretPos = POS_TYPE;
-					break;
-				case EditPos::posDaySu: carretPos = POS_DAY_SU;
-					break;
-				case EditPos::posDayMo: carretPos = POS_DAY_MO;
-					break;
-				case EditPos::posDayTu: carretPos = POS_DAY_TU;
-					break;
-				case EditPos::posDayWe: carretPos = POS_DAY_WE;
-					break;
-				case EditPos::posDayTh: carretPos = POS_DAY_TH;
-					break;
-				case EditPos::posDayFr: carretPos = POS_DAY_FR;
-					break;
-				case EditPos::posDaySa: carretPos = POS_DAY_SA;
-					break;
-				case EditPos::posVol: carretPos = POS_VOLUME;
-					break;
-			}
-			mLCDisplay->writeGraphicText(carretPos, LINESPACING, "^", FontType::Terminal8);
+			case EditPos::posEnable: carretPos = POS_ENABLE;
+				break;
+			case EditPos::posUnit: carretPos = POS_UNITNAME;
+				break;
+			case EditPos::posHourT: carretPos = POS_HOUR_T;
+				break;
+			case EditPos::posHourE: carretPos = POS_HOUR_E;
+				break;
+			case EditPos::posMinT: carretPos = POS_MIN_T;
+				break;
+			case EditPos::posMinE: carretPos = POS_MIN_E;
+				break;
+			case EditPos::posOneTime: carretPos = POS_TYPE;
+				break;
+			case EditPos::posDaySu: carretPos = POS_DAY_SU;
+				break;
+			case EditPos::posDayMo: carretPos = POS_DAY_MO;
+				break;
+			case EditPos::posDayTu: carretPos = POS_DAY_TU;
+				break;
+			case EditPos::posDayWe: carretPos = POS_DAY_WE;
+				break;
+			case EditPos::posDayTh: carretPos = POS_DAY_TH;
+				break;
+			case EditPos::posDayFr: carretPos = POS_DAY_FR;
+				break;
+			case EditPos::posDaySa: carretPos = POS_DAY_SA;
+				break;
+			case EditPos::posVol: carretPos = POS_VOLUME;
+				break;
 		}
+		mLCDisplay->writeGraphicText(carretPos, LINESPACING, "^", FontType::Terminal8);
 	}
 }
 
@@ -757,30 +788,29 @@ void ClockDisplay::writeAlarm(int line, const App::Alarm& alarm)
 
 }
 
+// mEditMutex must be locked
 void ClockDisplay::exitEditAlarms()
 {
 	mKeyboard.keyboardState(KeyboardState::stNormal);
 	mAlarmManager.saveAlarms(mUnitName);
-	mDisplayState = DisplayState::stNormal;
 	mEditState = EditState::edListAlarms;
-	mLCDisplay->clearGraphicDisplay();
-	mForceRefresh = true;
+	mForceRefresh = true; // The refresh thread clears and redraws the display
+	mDisplayState = DisplayState::stNormal;
 }
 
 void ClockDisplay::drawVolume()
 {
-	std::lock_guard<std::recursive_mutex> lk_guard(mRadioInfoMutex);
-
-	if (mVolume > 100)
+	int volume;
 	{
-		mVolume = 100;
+		std::lock_guard<std::recursive_mutex> lk_guard(mRadioInfoMutex);
+		volume = std::min(mVolume, 100);
 	}
 	const uint8_t top = 10;
 	const uint8_t bottom = 31;
 
 	const double step = ((double)bottom - (double)top) / 100.0;
 
-	uint8_t length = mVolume * step;
+	uint8_t length = volume * step;
 
 	// top part: clear
 	mLCDisplay->rectangle(158, top, 159, 31-length - 1, false, false);
@@ -795,9 +825,12 @@ void ClockDisplay::eraseVolume()
 
 void ClockDisplay::drawSignal()
 {
-	std::lock_guard<std::recursive_mutex> lk_guard(mRadioInfoMutex);
-
-	mLCDisplay->drawSignal(mReceiveLevel);
+	int receiveLevel;
+	{
+		std::lock_guard<std::recursive_mutex> lk_guard(mRadioInfoMutex);
+		receiveLevel = mReceiveLevel;
+	}
+	mLCDisplay->drawSignal(receiveLevel);
 }
 
 void ClockDisplay::eraseSignal()
@@ -807,30 +840,28 @@ void ClockDisplay::eraseSignal()
 
 void ClockDisplay::drawRDS()
 {
-	std::lock_guard<std::recursive_mutex> lk_guard(mRadioInfoMutex);
-
-
-	mLCDisplay->writeGraphicText(0, 14, mRDSStationName, FontType::Terminal8);
-	if (mRDSText.size() > 0)
+	const unsigned int TEXT_LENGTH = 26;
+	std::string stationName;
+	std::string text;
 	{
-		std::string localRDSText = mRDSText.substr(mRDSTextPos, std::string::npos);
-		if (localRDSText.size()  > 26)
+		std::lock_guard<std::recursive_mutex> lk_guard(mRadioInfoMutex);
+
+		stationName = mRDSStationName;
+		text = mRDSText.substr(mRDSTextPos, std::string::npos);
+		if (text.size() > TEXT_LENGTH)
 		{
-			localRDSText = localRDSText.substr(0, 26);
-			mRDSTextPos +=2;
+			mRDSTextPos += 2; // Scroll
 		}
 		else
 		{
-			localRDSText.append(26 - localRDSText.size(), ' ');
 			mRDSTextPos = 0;
 		}
-		mLCDisplay->writeGraphicText(0, 24, localRDSText, FontType::Terminal8);
 	}
-	else
-	{
-		std::string localRDSText(26, ' ');
-		mLCDisplay->writeGraphicText(0, 24, localRDSText, FontType::Terminal8);
-	}
+	text.resize(TEXT_LENGTH, ' ');
+
+	// Never draw while holding mRadioInfoMutex: switching off the radio needs it
+	mLCDisplay->writeGraphicText(0, 14, stationName, FontType::Terminal8);
+	mLCDisplay->writeGraphicText(0, 24, text, FontType::Terminal8);
 }
 
 void ClockDisplay::eraseRDS()
@@ -918,9 +949,13 @@ void ClockDisplay::refreshThread()
 
     		time(&rawTime);
     		timeInfo = localtime(&rawTime);
-    		if ((timeInfo->tm_min != prevMin) || mForceRefresh)
+    		const bool forceRefresh = mForceRefresh.exchange(false);
+    		if (forceRefresh)
     		{
-    			mForceRefresh = false;
+    			mLCDisplay->clearGraphicDisplay();
+    		}
+    		if ((timeInfo->tm_min != prevMin) || forceRefresh)
+    		{
     			std::stringstream hourStream;
     			hourStream.width(2);
     			hourStream.fill('0');
@@ -961,13 +996,15 @@ void ClockDisplay::refreshThread()
         }
         else
         {
-        	if (mUpdateEditDisplay)
+        	// Reset the flag before drawing, a key pressed while drawing needs a new update
+        	if (mUpdateEditDisplay.exchange(false))
         	{
         		updateEditDisplay();
-        		mUpdateEditDisplay = false;
         	}
+
+        	std::lock_guard<std::mutex> lk_guard(mEditMutex);
         	mEditAlarmsTimer -= THREAD_INTERVAL_MS;
-			if (mEditAlarmsTimer <= 0)
+			if ((mDisplayState == DisplayState::stEditAlarms) && (mEditAlarmsTimer <= 0))
 			{
 				exitEditAlarms();
 			}

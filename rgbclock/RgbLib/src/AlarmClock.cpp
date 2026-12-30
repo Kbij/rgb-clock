@@ -133,6 +133,9 @@ void AlarmClock::alarmSnooze()
 {
 	if (mClockState == ClockState::clkAlarm)
 	{
+		// Reset before changing the state: after more than SNOOZE_TIME of alarm,
+		// the maintenance thread would end the snooze immediately
+		mAlarmCounter = 0;
 		mClockState = ClockState::clkSnooze;
 		mDisplay.signalClockState(mClockState);
 		mRadio.pwrOff();
@@ -143,8 +146,6 @@ void AlarmClock::alarmSnooze()
 		{
 			mLight->pwrOff();
 		}
-
-		mAlarmCounter = 0;
 	}
 	else
 	{

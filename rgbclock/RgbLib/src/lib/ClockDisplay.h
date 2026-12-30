@@ -128,9 +128,12 @@ private:
     const std::string mUnitName;
     unsigned int mAlarmEditIndex;
     bool mConfirmDelete;
-    App::ClockState mClockState;
+    std::atomic<App::ClockState> mClockState;
     std::atomic_bool mUpdateEditDisplay;
     std::atomic_int mEditAlarmsTimer;
+    // Protects the edit state and the alarm list in edit mode; never held while drawing
+    std::mutex mEditMutex;
+    bool mClearEditDisplay;
 
 };
 }

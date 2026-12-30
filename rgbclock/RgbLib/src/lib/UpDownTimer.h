@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <mutex>
 #include <atomic>
+#include <condition_variable>
 #include <thread>
 #include <memory>
 
@@ -29,6 +30,8 @@ private:
 	UpDownDeviceIf& mDevice;
 	std::unique_ptr<std::thread> mThread;
 	std::mutex mThreadMutex;
+	std::mutex mSleepMutex;
+	std::condition_variable mSleepCondition;
     std::atomic_bool mThreadRunning;
     int mStep;
     int mTotalSteps;

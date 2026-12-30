@@ -40,8 +40,9 @@ void AutoPowerOffTimer::cancelAutoPowerOff()
 
 void AutoPowerOffTimer::startAutoOffThread(int minutes)
 {
-	stopAutoOffThread();
+    // Stop and start under one lock: pwrOn can be called from different threads
     std::lock_guard<std::mutex> lk_guard(mThreadMutex);
+	joinAutoOffThread();
 
 	mAutoOffThreadRunning = true;
 	mAutoOffThread.reset(new std::thread(&AutoPowerOffTimer::autoOffThread, this, minutes));
@@ -50,7 +51,11 @@ void AutoPowerOffTimer::startAutoOffThread(int minutes)
 void AutoPowerOffTimer::stopAutoOffThread()
 {
     std::lock_guard<std::mutex> lk_guard(mThreadMutex);
+	joinAutoOffThread();
+}
 
+void AutoPowerOffTimer::joinAutoOffThread()
+{
 	mAutoOffThreadRunning = false;
 
     if (mAutoOffThread)

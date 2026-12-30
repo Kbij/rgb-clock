@@ -2,7 +2,7 @@
 
 Datum: 30 december 2026
 
-**Status:** gebaseerd op het lezen van de broncode. De eerste fixes staan op `master`, maar zijn nog niet gebouwd of op het toestel getest. Tijden zijn berekend uit de code, niet gemeten.
+**Status:** gebaseerd op het lezen van de broncode. Tijden zijn berekend uit de code, niet gemeten. De fixes voor 2, 3A, 3B en 3C zijn op de pc getest, maar **nog niet op het toestel**. Regelnummers verwijzen naar de code van vóór die fixes.
 
 ## Stand van zaken
 
@@ -10,8 +10,20 @@ Datum: 30 december 2026
 |---|---|
 | `LCDisplay` weer inschakelen | opgelost in `f3ecd51` |
 | 1: `eraseRDS` wist te weinig tekens | opgelost in `f3ecd51` |
-| 3B: radio start niet meer na snooze en uit | deels opgelost in `585362b` |
-| 1 (snelheid en mutex), 2, 3A, 3C, 3D, 4 en 5 | open |
+| 3B: radio start niet meer na snooze en uit | opgelost |
+| 3A: blokkering via het display, watchdog per thread | opgelost |
+| 3C: uit en snooze tijdens editeren | opgelost |
+| 2: lijst verspringt (verloren schermupdate) | opgelost; ontdenderen nog open |
+| 1: tekenen zonder mutex | opgelost: alleen de displaythread tekent nog |
+| 3D: volumethread | opgelost |
+| 5: buildomgeving | opgelost, zie `bootstrap` |
+| 1 (snelheid), 3D (lamp) en 4 | open |
+
+### Extra gevonden en opgelost
+
+- **Snooze werkte niet na 9 minuten alarm.** De teller werd pas na het uitzetten van de radio op 0 gezet. De alarmthread kon intussen denken dat de snoozetijd al om was, en het alarm meteen herstarten.
+- **Radio bleef intern aan na een alarm terwijl hij al speelde.** `pwrOn` telde dan dubbel, `pwrOff` maar één keer.
+- **Klok die wegvalt terwijl haar radio speelt:** haar display bleef aangemeld bij de DAB-ontvanger, met kans op een crash.
 
 ### Versie op het toestel
 
@@ -102,11 +114,11 @@ De watchdog ziet een vastgelopen toetsenbordthread niet. Beide toetsenbordthread
 
 ### B. Radio start niet meer
 
-**Deels opgelost in `585362b`.**
+**Opgelost.** Een eerste deel zat in `585362b`.
 
 `Radio::pwrOff()` controleert niet of de radio al uit is. Bij snooze en daarna uit wordt hij twee keer uitgevoerd. `mPowerCounter` zakte dan naar -1 ([DABReceiver.cpp:118](RgbLib/src/lib/DABReceiver.cpp#L118)), waarna de DAB-ontvanger niet meer startte en ook het volgende alarm stil was. De teller gaat nu nooit meer onder 0.
 
-**Nog open:** met meerdere klokken telt een dubbele `pwrOff()` van de ene klok nog altijd dubbel. De radio van een andere klok kan daardoor stilvallen.
+Met meerdere klokken telde een dubbele `pwrOff()` van de ene klok nog altijd dubbel. De radio van een andere klok kon daardoor stilvallen.
 
 **Oplossing:** in `Radio::pwrOff()` niets doen als de radio al uit is, met die controle binnen de mutex.
 
@@ -121,7 +133,7 @@ Door een zeldzame race bij het verlaten van de editeermodus kan `mCurrentEditor`
 ### D. Zeldzamere deadlocks
 
 - **Lamp aan- of afmelden terwijl een alarm start:** drie threads kunnen in een kring wachten op `mLightMutex`, `mKeyboardObserversMutex` en `mAlarmsMutex`.
-- **Nieuw alarm met langzaam stijgend volume terwijl de vorige volumethread nog loopt:** `pwrOn` wacht met `mRadioMutex` vast op die thread, die zelf `mRadioMutex` nodig kan hebben.
+- **Opgelost:** **nieuw alarm met langzaam stijgend volume terwijl de vorige volumethread nog loopt:** `pwrOn` wacht met `mRadioMutex` vast op die thread, die zelf `mRadioMutex` nodig kan hebben.
 
 ## 4. Andere fouten
 
@@ -130,6 +142,8 @@ Door een zeldzame race bij het verlaten van de editeermodus kan `mCurrentEditor`
 - **Alarmthread niet gestopt:** de destructor van `AlarmClock` stopt `mAlarmMaintenanceThread` niet.
 
 ## 5. Buildomgeving op de andere pc
+
+**Achterhaald:** `./bootstrap` bouwt nu alles met een gedownloade musl-toolchain. De mappen hieronder zijn niet meer nodig.
 
 Op `koen-Ubie` staat in `~/bugfixalarm/rgbclock` de omgeving waarmee in 2021 gebouwd is: `toolchain/cross-pi-gcc-6.3.0-0`, `libraries/sysroot-arm` en `libraries/buildlibs`. Die mappen staan niet in Git. Bewaar ze en gebruik ze bij voorkeur als vertrekpunt.
 
@@ -161,9 +175,9 @@ Bibliotheken die het script ophaalt: gflags 2.2.2, glog 0.4.0, googletest 1.10.0
 ## 6. Volgorde van de fixes
 
 1. ~~`LCDisplay` weer inschakelen~~ (gedaan)
-2. 3B: resterende controle in `Radio::pwrOff()`
-3. 3A: blokkering via het display, plus de watchdog
-4. 3C: uit en snooze tijdens editeren
-5. 2: verspringen van de lijst
+2. ~~3B: resterende controle in `Radio::pwrOff()`~~ (gedaan)
+3. ~~3A: blokkering via het display, plus de watchdog~~ (gedaan)
+4. ~~3C: uit en snooze tijdens editeren~~ (gedaan)
+5. ~~2: verspringen van de lijst~~ (gedaan)
 6. 1: displaysnelheid
 7. 3D en 4: overige fouten

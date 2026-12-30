@@ -14,6 +14,7 @@
 #include "lib/WatchDogIf.h"
 #include "lib/WatchdogFeederIf.h"
 #include "lib/SystemClockIf.h"
+#include <atomic>
 #include <thread>
 
 namespace
@@ -52,17 +53,19 @@ public:
 class AlarmObserverStub: public App::AlarmObserverIf
 {
 public:
-	AlarmObserverStub(): mName(), mAlarmNotifyVolume(), mSmooth() {};
+	AlarmObserverStub(): mName(), mAlarmNotifyVolume(), mSmooth(), mSnoozeCount(0), mOffCount(0) {};
 	~AlarmObserverStub() {};
 
 	void alarmNotify(int volume, bool smooth) {mAlarmNotifyVolume = volume; mSmooth = smooth;}
 	std::string name() {return mName;}
 
-	void alarmSnooze() {}
-	void alarmOff() {}
+	void alarmSnooze() {++mSnoozeCount;}
+	void alarmOff() {++mOffCount;}
 	std::string mName;
 	int mAlarmNotifyVolume;
 	bool mSmooth;
+	std::atomic_int mSnoozeCount;
+	std::atomic_int mOffCount;
 };
 }
 
@@ -469,3 +472,43 @@ TEST(AlarmManager, MixedAlarms)
 	std::system("rm alarms.xml");
 }
 
+// Snooze and off must work while a (other) unit is editing the alarms
+TEST(AlarmManager, SnoozeAndOffWhileEditing)
+{
+	WatchDogStub watchdog;
+	SystemClockStub systemClock;
+	App::AlarmManager manager("alarms-editing.xml", {"unit1", "unit2"}, watchdog, systemClock);
+	AlarmObserverStub alarmObserver;
+	alarmObserver.mName = "unit1";
+	manager.registerAlarmObserver(&alarmObserver);
+
+	ASSERT_NE(nullptr, manager.editAlarms("unit2"));
+	manager.sendAlarmSnooze();
+	manager.sendAlarmOff();
+	std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+
+	// Exactly once
+	EXPECT_EQ(1, alarmObserver.mSnoozeCount);
+	EXPECT_EQ(1, alarmObserver.mOffCount);
+	manager.unRegisterAlarmObserver(&alarmObserver);
+}
+
+// Reading the list may not (re)open the edit mode, that would block all alarms
+TEST(AlarmManager, AlarmsInEditDoesNotClaim)
+{
+	WatchDogStub watchdog;
+	SystemClockStub systemClock;
+	App::AlarmManager manager("alarms-claim.xml", {"unit1", "unit2"}, watchdog, systemClock);
+
+	EXPECT_EQ(nullptr, manager.alarmsInEdit("unit1"));
+	ASSERT_NE(nullptr, manager.editAlarms("unit1"));
+	EXPECT_NE(nullptr, manager.alarmsInEdit("unit1"));
+	EXPECT_EQ(nullptr, manager.alarmsInEdit("unit2"));
+	EXPECT_EQ(nullptr, manager.editAlarms("unit2"));
+
+	manager.saveAlarms("unit1");
+	EXPECT_EQ(nullptr, manager.alarmsInEdit("unit1"));
+	EXPECT_NE(nullptr, manager.editAlarms("unit2"));
+	manager.saveAlarms("unit2");
+	std::system("rm alarms-claim.xml");
+}

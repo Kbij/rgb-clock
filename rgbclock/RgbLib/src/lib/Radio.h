@@ -62,7 +62,7 @@ private:
     std::set<RadioObserverIf*> mRadioObservers;
     std::recursive_mutex mRadioObserversMutex;
     std::recursive_mutex mRadioMutex;
-	RadioState mState;
+	std::atomic<RadioState> mState;
 
     UpDownTimer mUpDownTimer;
     AutoPowerOffTimer mAutoPowerOffTimer;

@@ -45,6 +45,13 @@ private:
 	void stopKeyboardWorkerThread();
 	void keyboardWorkerThread();
 
+	// The watchdog must follow both threads separately
+	class WorkerFeeder: public Hardware::WatchdogFeederIf
+	{
+	public:
+		std::string feederName() const { return "KeyboardWorker"; }
+	};
+
 	I2C &mI2C;
 	std::atomic_bool mAttached;
 	const uint8_t mAddress;
@@ -61,6 +68,7 @@ private:
     std::unique_ptr<std::thread> mKeyboardWorkerThread;
     std::queue<KeyboardInfo> mKeyboardQueue;
     std::mutex	mKeyboardQueueMutex;
+    WorkerFeeder mWorkerFeeder;
 };
 
 }

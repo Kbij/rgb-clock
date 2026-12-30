@@ -16,6 +16,8 @@ UpDownTimer::UpDownTimer(UpDownDeviceIf& device):
 		mDevice(device),
 		mThread(),
 		mThreadMutex(),
+		mSleepMutex(),
+		mSleepCondition(),
 	    mThreadRunning(false),
 	    mStep(0),
 	    mTotalSteps(0),
@@ -34,6 +36,7 @@ void UpDownTimer::initiateUp(int target, int timeSeconds)
 {
     std::lock_guard<std::mutex> lk_guard(mThreadMutex);
 
+	stopDimmerThread(); // It uses the values that are calculated below
 	calculate(target, timeSeconds);
 	mDown = false;
 	startDimmerThread();
@@ -43,6 +46,7 @@ void UpDownTimer::initiateDown(int current, int timeSeconds)
 {
     std::lock_guard<std::mutex> lk_guard(mThreadMutex);
 
+	stopDimmerThread(); // It uses the values that are calculated below
 	calculate(current, timeSeconds);
 	mDown = true;
 	startDimmerThread();
@@ -50,7 +54,12 @@ void UpDownTimer::initiateDown(int current, int timeSeconds)
 
 void UpDownTimer::cancelDimmer()
 {
-	mThreadRunning = false;
+	{
+		std::lock_guard<std::mutex> lk_guard(mSleepMutex);
+		mThreadRunning = false;
+	}
+	// Wake up the thread; with a slow volume up it sleeps for seconds
+	mSleepCondition.notify_all();
 }
 
 void UpDownTimer::calculate(int steps, int timeSeconds)
@@ -72,15 +81,13 @@ void UpDownTimer::calculate(int steps, int timeSeconds)
 
 void UpDownTimer::startDimmerThread()
 {
-	stopDimmerThread();
-
 	mThreadRunning = true;
 	mThread.reset(new std::thread(&UpDownTimer::dimmerThread, this));
 }
 
 void UpDownTimer::stopDimmerThread()
 {
-	mThreadRunning = false;
+	cancelDimmer();
 
     if (mThread)
     {
@@ -98,7 +105,10 @@ void UpDownTimer::dimmerThread()
 
 	while (mThreadRunning && (totalSteps > 0))
 	{
-	   std::this_thread::sleep_for(std::chrono::milliseconds(mThreadIntervalms));
+	   {
+		   std::unique_lock<std::mutex> lock(mSleepMutex);
+		   mSleepCondition.wait_for(lock, std::chrono::milliseconds(mThreadIntervalms), [this] { return !mThreadRunning; });
+	   }
 	   if (mThreadRunning)
 	   { // If still running
 		   if (mDown)

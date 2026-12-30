@@ -154,7 +154,10 @@ public:
 	void registerAlarmObserver(AlarmObserverIf* observer);
 	void unRegisterAlarmObserver(AlarmObserverIf* observer);
 
+	// Open the edit mode; nullptr when another unit is editing
 	AlarmList* editAlarms(std::string unitName);
+	// The list, only when this unit already is in edit mode; never opens the edit mode
+	AlarmList* alarmsInEdit(std::string unitName);
 	void saveAlarms(std::string unitName);
 	std::string nextAlarm(std::string unitName);
 	std::string nextUnitName(std::string currentUnitName);
@@ -191,6 +194,7 @@ private:
 	void stopAlarmThread();
 
 	void alarmThread();
+	void sendPendingSignals();
 	const std::string mAlarmFile;
 	std::vector<std::string> mUnitList;
 	Hardware::WatchDogIf& mWatchdDog;

@@ -89,6 +89,13 @@ AlarmList* AlarmManager::editAlarms(std::string unitName)
 	}
 }
 
+AlarmList* AlarmManager::alarmsInEdit(std::string unitName)
+{
+	std::lock_guard<std::mutex> lk_guard(mAlarmsMutex);
+
+	return (mCurrentEditor == unitName) ? &mAlarmList : nullptr;
+}
+
 void AlarmManager::saveAlarms(std::string unitName)
 {
 	std::lock_guard<std::mutex> lk_guard(mAlarmsMutex);
@@ -349,6 +356,27 @@ int minutesUntilFired(const Alarm& alarm, Hardware::SystemClockIf& systemClock)
 	return almMinutes - nowMinutes;
 }
 
+void AlarmManager::sendPendingSignals()
+{
+	std::lock_guard<std::mutex> lk_guard(mAlarmObserversMutex);
+
+	if (mSendAlarmSnooze.exchange(false))
+	{
+		for (auto& observer : mAlarmObservers)
+		{
+			observer->alarmSnooze();
+		}
+	}
+
+	if (mSendAlarmOff.exchange(false))
+	{
+		for (auto& observer : mAlarmObservers)
+		{
+			observer->alarmOff();
+		}
+	}
+}
+
 void AlarmManager::alarmThread()
 {
 	pthread_setname_np(pthread_self(), "AlarmManager");
@@ -359,11 +387,15 @@ void AlarmManager::alarmThread()
         std::this_thread::sleep_for(std::chrono::seconds(ALARM_CHECK_SECONDS));
         mWatchdDog.signalWatchdog(this);
 
+        // Always handle snooze and off, also when a unit is editing the alarms
+        sendPendingSignals();
+
     	std::lock_guard<std::mutex> lk_guard(mAlarmsMutex);
     	if (mCurrentEditor == "")
     	{
     		bool saveAlm = false;
     		mNextAlarmMap.clear();
+    		std::lock_guard<std::mutex> lk_guard2(mAlarmObserversMutex);
 
     		for (auto& alarm: mAlarmList)
     		{
@@ -371,7 +403,6 @@ void AlarmManager::alarmThread()
         		int minutesLeft = minutesUntilFired(alarm, mSystemClock);
         		if ((minutesLeft ==  0) && (!alarm.mSignalled))
     			{
-    				std::lock_guard<std::mutex> lk_guard2(mAlarmObserversMutex);
     				VLOG(1) << "Fire alarm: " << alarm.to_string_long();
     				for (auto& observer : mAlarmObservers)
     				{
@@ -433,28 +464,6 @@ void AlarmManager::alarmThread()
     		{
 				saveAlarms();
     		}
-
-
-    		if (mSendAlarmSnooze)
-    		{
-				std::lock_guard<std::mutex> lk_guard2(mAlarmObserversMutex);
-				for (auto& observer : mAlarmObservers)
-				{
-					observer->alarmSnooze();
-				}
-				mSendAlarmSnooze = false;
-    		}
-
-    		if (mSendAlarmOff)
-    		{
-				std::lock_guard<std::mutex> lk_guard2(mAlarmObserversMutex);
-				for (auto& observer : mAlarmObservers)
-				{
-					observer->alarmOff();
-				}
-				mSendAlarmOff = false;
-    		}
-
     	}
     }
 }

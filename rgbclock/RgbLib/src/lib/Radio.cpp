@@ -70,6 +70,9 @@ void Radio::unRegisterRadioObserver(RadioObserverIf *observer)
     	std::lock_guard<std::recursive_mutex> lk_guard(mRadioObserversMutex);
 
         mRadioObservers.erase(observer);
+
+        // When the radio is on, the receiver also knows this observer
+        mDabReceiver.unRegisterRadioObserver(observer);
     }
 }
 
@@ -113,36 +116,40 @@ void Radio::keyboardPressed(const KeyboardInfo& keyboardInfo)
 
 void Radio::pwrOn(bool smooth, int volume)
 {
-    std::lock_guard<std::recursive_mutex> lk_guard(mRadioMutex);
-
 	LOG(INFO) << "Radio On, requested volume: " << volume << ", smooth: " << std::boolalpha << smooth;
-	registerFMReceiver();
+	const bool slowUp = smooth && (volume > 0);
 
-	mDabReceiver.powerOn();
-
-	mState = RadioState::PwrOn;
-	mControlRegister = 0b00010000; // PowerUp
-	mCurrentVolume = SLOW_VOLUME_START_VOLUME;
-	writeRegisters();
-
-	if (volume > 0)
+	// A slow volume up from a previous alarm must not continue
+	mUpDownTimer.cancelDimmer();
 	{
-		if (smooth)
+		std::lock_guard<std::recursive_mutex> lk_guard(mRadioMutex);
+
+		registerFMReceiver();
+
+		// The receiver is shared and counts its users: each radio may only count once
+		if (mState != RadioState::PwrOn)
 		{
-			mUpDownTimer.initiateUp(volume, SLOWUP_MINUTES * 60);
+			mDabReceiver.powerOn();
 		}
-		else
+
+		mState = RadioState::PwrOn;
+		mControlRegister = 0b00010000; // PowerUp
+		mCurrentVolume = SLOW_VOLUME_START_VOLUME;
+		writeRegisters();
+
+		if (!slowUp)
 		{
-			mCurrentVolume = volume;
+			mCurrentVolume = volume > 0 ? volume : mStoredVolume;
 			writeRegisters();
 		}
 	}
-	else
-	{
-		mCurrentVolume = mStoredVolume;
-		writeRegisters();
-	}
 
+	// Starting a timer waits for its previous thread, and that thread can be waiting for mRadioMutex.
+	// So never start the timers while holding mRadioMutex.
+	if (slowUp)
+	{
+		mUpDownTimer.initiateUp(volume, SLOWUP_MINUTES * 60);
+	}
 	mAutoPowerOffTimer.startAutoPowerOff(AUTO_OFF_MINUTES);
 }
 
@@ -152,6 +159,12 @@ void Radio::pwrOff()
     std::lock_guard<std::recursive_mutex> lk_guard(mRadioMutex);
     mAutoPowerOffTimer.cancelAutoPowerOff();
     mUpDownTimer.cancelDimmer();
+
+    // Snooze followed by off arrives here twice
+    if (mState != RadioState::PwrOn)
+    {
+    	return;
+    }
 
     mStoredVolume = mCurrentVolume;
 
@@ -167,7 +180,7 @@ void Radio::up(int step)
 {
     std::lock_guard<std::recursive_mutex> lk_guard(mRadioMutex);
 
-	if (mCurrentVolume < 99)
+	if ((mState == RadioState::PwrOn) && (mCurrentVolume < 99))
 	{
 		mCurrentVolume += 1;
 		VLOG(1) << "Volume: " << (int) mCurrentVolume;
@@ -179,7 +192,7 @@ void Radio::down(int step)
 {
     std::lock_guard<std::recursive_mutex> lk_guard(mRadioMutex);
 
-	if (mCurrentVolume > 1)
+	if ((mState == RadioState::PwrOn) && (mCurrentVolume > 1))
 	{
 		mCurrentVolume -= 1;
 		VLOG(1) << "Volume: " << (int) mCurrentVolume;
