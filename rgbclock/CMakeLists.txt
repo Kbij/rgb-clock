@@ -15,6 +15,11 @@ else()
         message(STATUS "The compiler ${CMAKE_CXX_COMPILER} has no C++11 support. Please use a different C++ compiler.")
 endif()
 
+# Only a notice about mixing code of GCC 6 and older with newer code; here one compiler builds everything
+if("${RGBCLOCK_PLATFORM}" STREQUAL "arm")
+    add_compile_options(-Wno-psabi)
+endif()
+
 set (CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/bin-${RGBCLOCK_PLATFORM})
 set (SYSROOT ${CMAKE_CURRENT_SOURCE_DIR}/libraries/sysroot-${RGBCLOCK_PLATFORM})
 message(STATUS "Sysroot: " ${SYSROOT})
