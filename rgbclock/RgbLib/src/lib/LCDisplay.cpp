@@ -10,6 +10,7 @@
 #include <thread>
 #include <glog/logging.h>
 #include <stdlib.h>
+#include <algorithm>
 #include "Fonts.h"
 
 namespace
@@ -108,7 +109,7 @@ void LCDisplay::writeText(uint8_t pos, std::string text)
 	}
 }
 
-bool LCDisplay::writeGraphicText(uint8_t col, uint8_t row, std::string text, FontType font)
+bool LCDisplay::writeGraphicText(uint8_t col, uint8_t row, std::string text, FontType font, int clearLength)
 {
     std::lock_guard<std::mutex> lk_guard(mDisplayMutex);
 
@@ -117,6 +118,13 @@ bool LCDisplay::writeGraphicText(uint8_t col, uint8_t row, std::string text, Fon
 	{
 		rawGraphicChar(myCol, row, myChar, font);
 		myCol += mFontMap[font].mSpacing;
+	}
+
+	// Clear the remaining part, up to clearLength pixels from col
+	const int clearEnd = std::min(col + clearLength, 160);
+	for (int x = myCol; x < clearEnd; ++x)
+	{
+		rawVLine(x, row, row + mFontMap[font].mHeight - 1, false);
 	}
 	refreshDisplay();
 	return true;

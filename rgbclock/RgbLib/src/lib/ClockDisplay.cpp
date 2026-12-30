@@ -78,8 +78,8 @@ ClockDisplay::ClockDisplay(I2C &i2c, RTC &rtc, Keyboard& keyboard, App::AlarmMan
 	mUpdateEditDisplay(false),
 	mEditAlarmsTimer(0)
 {
-//	mLCDisplay = new LCDisplay(i2c, unitConfig.mLCD);
-	mLCDisplay = new FastLCDisplay(i2c, 0x04);
+	mLCDisplay = new LCDisplay(i2c, unitConfig.mLCD);
+//	mLCDisplay = new FastLCDisplay(i2c, 0x04); // ATmega display board (branch atmega-display-driver)
 
 	mLCDisplay->initGraphic();
 	mLCDisplay->clearGraphicDisplay();
@@ -686,7 +686,7 @@ void ClockDisplay::updateEditDisplay()
 				++line;
 				++alarmIndex;
 			}
-			mLCDisplay->writeGraphicText(POS_UNITNAME, line * LINESPACING, "Nieuw alarm ", FontType::Terminal8);
+			mLCDisplay->writeGraphicText(POS_UNITNAME, line * LINESPACING, "Nieuw alarm                   ", FontType::Terminal8);
 
 		}
 		if (mEditState == EditState::edConfirmDelete)
@@ -828,18 +828,18 @@ void ClockDisplay::drawRDS()
 	}
 	else
 	{
-		std::string localRDSText(10, ' ');
-		mLCDisplay->writeGraphicText(0, 24, "", FontType::Terminal8);
+		std::string localRDSText(26, ' ');
+		mLCDisplay->writeGraphicText(0, 24, localRDSText, FontType::Terminal8);
 	}
 }
 
 void ClockDisplay::eraseRDS()
 {
 	std::string stationName(7, ' ');
-	mLCDisplay->writeGraphicText(0, 14, "   ", FontType::Terminal8);
+	mLCDisplay->writeGraphicText(0, 14, stationName, FontType::Terminal8);
 
 	std::string localRDSText(26, ' ');
-	mLCDisplay->writeGraphicText(0, 24, "  ", FontType::Terminal8);
+	mLCDisplay->writeGraphicText(0, 24, localRDSText, FontType::Terminal8);
 }
 
 void ClockDisplay::drawNTPState()
