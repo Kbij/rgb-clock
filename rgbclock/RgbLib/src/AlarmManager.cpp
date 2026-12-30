@@ -315,10 +315,10 @@ void AlarmManager::stopAlarmThread()
 
 int minutesUntilFired(const Alarm& alarm, Hardware::SystemClockIf& systemClock)
 {
-	VLOG(1) << "Alarm: " << alarm.to_string_short() << ", calculating minutes until fired";
+	VLOG(3) << "Alarm: " << alarm.to_string_short() << ", calculating minutes until fired";
 	if (!alarm.mEnabled)
 	{
-		VLOG(1) << "Alarm not enabled";
+		VLOG(3) << "Alarm not enabled";
 		return -1; // alarm not active
 	}
 	Hardware::LocalTime time = systemClock.localTime();
@@ -334,7 +334,7 @@ int minutesUntilFired(const Alarm& alarm, Hardware::SystemClockIf& systemClock)
 		// Not a one time alarm. If (already passed or no alarm today) and not for tomorrow
 		if ( ((alarm.mDays[(int)time.mDay] && (almMinutes < nowMinutes)) || !alarm.mDays[(int)time.mDay]) && !alarm.mDays[nextDay] )
 		{
-			VLOG(1) << "Not a one time alarm. If (already passed or no alarm today) and not for tomorrow";
+			VLOG(3) << "Not a one time alarm. If (already passed or no alarm today) and not for tomorrow";
 			return -1;
 		}
 	}
@@ -352,7 +352,7 @@ int minutesUntilFired(const Alarm& alarm, Hardware::SystemClockIf& systemClock)
 			almMinutes += 60 * 24; // add 1 day (in minutes)
 		}
 	}
-	VLOG(1) << "Result: " << almMinutes - nowMinutes;
+	VLOG(3) << "Result: " << almMinutes - nowMinutes;
 	return almMinutes - nowMinutes;
 }
 
@@ -455,7 +455,7 @@ void AlarmManager::alarmThread()
         		// Reset the signalled flag
         		if ((alarm.mHour != time.mHour) || (alarm.mMinutes != time.mMin))
         		{
-    				VLOG(1) << "Reset signalled alarm: " << alarm.to_string_long();
+    				VLOG(3) << "Reset signalled alarm: " << alarm.to_string_long();
     				alarm.mSignalled = false;
         		}
     		}
