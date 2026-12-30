@@ -37,6 +37,7 @@ DEFINE_bool(disablewatchdog, false, "Disable the watchdog");
 DEFINE_string(configfile,"settings.xml","XML file containing the addresses of all IC's");
 DEFINE_string(alarmfile,"alarms.xml","XML file containing the definition of alarms");
 DEFINE_bool(dabscan, false, "Perform DAB Scan");
+DEFINE_bool(flashtest, false, "Write the DAB firmware to the flash next to the radio chip and start it from there. Stop the service first");
 DEFINE_string(rootfolder, ".", "Root folder for DAB images");
 
 
@@ -187,6 +188,32 @@ int main (int argc, char* argv[])
 	{
 		std::cout << "Daemonize..." << std::endl;
 		daemonize();
+	}
+	if (FLAGS_flashtest)
+	{
+		google::InitGoogleLogging("RGBClock");
+		try
+		{
+			App::Config config(FLAGS_configfile);
+			if (!config.errorFree())
+			{
+				std::cerr << "Errors found in the config, exiting" << std::endl;
+				return EXIT_FAILURE;
+			}
+			Hardware::I2C i2c;
+			Hardware::SPI spi("/dev/spidev0.0");
+			Hardware::MainboardControl mainboardControl(i2c, config.systemConfig().mHardwareRevision, config.systemConfig().mCentralIO, false);
+			Hardware::Si4684 si4684(spi, &mainboardControl);
+			Hardware::Si4684Settings settings;
+			settings.BootFile = FLAGS_rootfolder + R"(/firmware/rom00_patch.016.bin)";
+			settings.DABFile = FLAGS_rootfolder + R"(/firmware/dab_radio.bin)";
+			return si4684.testFlash(settings, std::cout) ? EXIT_SUCCESS : EXIT_FAILURE;
+		}
+		catch(const std::exception& ex)
+		{
+			std::cerr << "Exception testing the flash: " << ex.what() << std::endl;
+		}
+		return EXIT_FAILURE;
 	}
 	if (FLAGS_dabscan)
 	{

@@ -7,7 +7,9 @@
 
 #include "Si4684.h"
 #include "Si4684Const.h"
-#include "Crc32.hpp"
+#include <algorithm>
+#include <iomanip>
+#include <sstream>
 #include "cmd/DABCommands.h"
 #include "lib/MainboardControl.h"
 #include "lib/Utils.h"
@@ -22,8 +24,38 @@ const int FIRMWARE_BLOCK_SIZE = 2 * 1024; // (4k is to big for ioctl)
 const int MAX_RETRIES = 500;
 const uint8_t WAIT_CTS = 0x80;
 const int TUNE_COMPLETE_ATTEMPTS = 50; // One each 100 ms
-const uint32_t BOOT_IMAGE_ADDRESS = 0x00002000;
-const uint32_t DAB_IMDAGE_ADDRESS = 0x00086000;
+const uint32_t DAB_IMAGE_ADDRESS = 0x00006000; // Example layout in AN649, table 10
+
+struct CrcVariant
+{
+	const char* mName;
+	bool mReflected; // Least significant bit first
+	uint32_t mStart;
+	uint32_t mFinalXor;
+};
+const CrcVariant CRC_VARIANTS[] = {
+	{"zlib", true, 0xFFFFFFFF, 0xFFFFFFFF},
+	{"MPEG-2", false, 0xFFFFFFFF, 0},
+	{"BZIP2", false, 0xFFFFFFFF, 0xFFFFFFFF},
+	{"JAMCRC", true, 0xFFFFFFFF, 0},
+	{"reflected, start 0", true, 0, 0},
+	{"XFER/start 0", false, 0, 0},
+	{"POSIX without length", false, 0, 0xFFFFFFFF}};
+
+uint32_t calculateCrc(const std::vector<uint8_t>& data, const CrcVariant& variant)
+{
+	uint32_t crc = variant.mStart;
+	for (const uint8_t byte : data)
+	{
+		crc ^= variant.mReflected ? byte : (static_cast<uint32_t>(byte) << 24);
+		for (int bit = 0; bit < 8; ++bit)
+		{
+			if (variant.mReflected) crc = (crc >> 1) ^ ((crc & 1) ? 0xEDB88320 : 0);
+			else crc = (crc << 1) ^ ((crc & 0x80000000) ? 0x04C11DB7 : 0);
+		}
+	}
+	return crc ^ variant.mFinalXor;
+}
 }
 
 
@@ -51,73 +83,50 @@ bool Si4684::init(const Si4684Settings& settings)
 {
     LOG(INFO) << "Init Si4684";
 
-	if (!settings.LoadFromFlash)
+	if (settings.BootFile.empty())
 	{
-		if (settings.BootFile.empty())
-		{
-			LOG(ERROR) << "Bootfile not specified !";
-			return false;
-		}
-		if (settings.DABFile.empty())
-		{
-			LOG(ERROR) << "DABfile not specified !";
-			return false;
-		}
-	}    
+		LOG(ERROR) << "Bootfile not specified !";
+		return false;
+	}
+	if (!settings.LoadFromFlash && settings.DABFile.empty())
+	{
+		LOG(ERROR) << "DABfile not specified !";
+		return false;
+	}
 
 	if (!powerUp()) return false;
 
+	LOG(INFO) << "Loading Bootfile: " << settings.BootFile;
+	if (!hostLoad(settings.BootFile))
+	{
+		LOG(ERROR) << "Error loading Boot";
+		return false;
+	}
+
+	auto bootImageStatus = getStatus();
+	VLOG(1) << "Status after boot file: " << bootImageStatus.toString();
+
 	if (settings.LoadFromFlash)
 	{
-		LOG(INFO) << "Loading Mini Patch: " << settings.MiniPatch;
-		if (!hostLoad(settings.MiniPatch))
-		{
-			LOG(ERROR) << "Error loading Mini Patch";
-			return false;
-		}		
-
-		//Recommended wait = 4ms
-		std::this_thread::sleep_for( std::chrono::milliseconds(10));
-
-		LOG(INFO) << "Loading Boot from Flash";
-		//if (!flashLoad(BOOT_IMAGE_ADDRESS, 0x296E0CF1, 5796))
-		if (!flashLoad(BOOT_IMAGE_ADDRESS))
-		{
-			LOG(ERROR) << "Error loading Boot Image";
-			return false;
-		}
-
 		LOG(INFO) << "Loading DAB from Flash";
-		//if (!flashLoad(DAB_IMDAGE_ADDRESS, 0x8EE3CD43, 499356))
-		if (!flashLoad(DAB_IMDAGE_ADDRESS))
+		if (!flashLoad(DAB_IMAGE_ADDRESS))
 		{
-			LOG(ERROR) << "Error laoding DAB Image";
+			LOG(ERROR) << "Error loading DAB Image";
 			return false;
 		}
-
 	}
 	else
 	{
-		LOG(INFO) << "Loading Bootfile: " << settings.BootFile;
-		if (!hostLoad(settings.BootFile))
-		{
-			LOG(ERROR) << "Error loading Boot";
-			return false;
-		}
-
-		auto bootImageStatus = getStatus();
-		VLOG(1) << "Status after boot file: " << bootImageStatus.toString();
-
 		LOG(INFO) << "Loading DAB file: " << settings.DABFile;
 		if(!hostLoad(settings.DABFile))
 		{
 			LOG(ERROR) << "Error laoding DAB file";
 			return false;
 		}
-
-		auto dabImageStatus = getStatus();
-		VLOG(1) << "Status after DAB file: " << dabImageStatus.toString();
 	}
+
+	auto dabImageStatus = getStatus();
+	VLOG(1) << "Status after DAB file: " << dabImageStatus.toString();
 
 	std::this_thread::sleep_for( std::chrono::seconds(1));
 
@@ -146,83 +155,98 @@ bool Si4684::init(const Si4684Settings& settings)
     return sysState.IMAGE == 2;
 }
 
-bool Si4684::writeFlash(const Si4684Settings& settings)
+// Writes the DAB image to the flash and starts it from there, and reports each step.
+bool Si4684::testFlash(const Si4684Settings& settings, std::ostream& report)
 {
-    LOG(INFO) << "Init Si4684";
-
-    if (settings.MiniPatch.empty())
-    {
-        LOG(ERROR) << "MiniPatch not specified !";
-        return false;
-    }
-
-	if (!powerUp()) return false;
-	auto sysState1 = readSysState();
-	LOG(INFO) << "System state after PowerUp: " << sysState1.toString();
-
-	if (settings.BootFile.empty())
+	const auto step = [&report](const std::string& name, bool result)
 	{
-		LOG(ERROR) << "Bootfile is empty, unable to flash";
+		report << (result ? "[ OK ] " : "[FOUT] ") << name << std::endl;
+		return result;
+	};
+
+	std::vector<uint8_t> image;
+	if (!step("DAB-bestand lezen: " + settings.DABFile, readFile(settings.DABFile, image) && !image.empty())) return false;
+
+	// The flash commands are only available with the full boot patch.
+	// Also needed after a timeout: then the chip waits for ever for the flash.
+	const auto prepare = [this, &settings]()
+	{
+		reset();
+		const bool result = powerUp() && hostLoad(settings.BootFile);
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		return result;
+	};
+	if (!step("Radiochip starten en bootpatch laden", prepare())) return false;
+
+	const uint16_t eraseCommand = flashGetProperty(PROP_FLASH_ERASE_CHIP_CMD).VALUE;
+	std::stringstream property;
+	property << "Flashcommando's beschikbaar (wiscommando: 0x" << std::hex << eraseCommand << ", verwacht: 0xc7)";
+	if (!step(property.str(), eraseCommand == FLASH_CMD_ERASE_CHIP)) return false;
+
+	// Nothing is written before the flash is recognised
+	const FlashContent content = flashIdentify();
+	step("Flash herkennen: " + toString(content), content == FlashContent::Identified);
+	if (content != FlashContent::Identified)
+	{
+		// A flash that is present answers, also when it is write protected. Without flash, the chip can wait for ever.
+		const bool ready = prepare() && (flashErase() == FlashResult::Ok);
+		step(ready ? "Flash meldt dat hij klaar is" : "Flash meldt niet dat hij klaar is", ready);
 		return false;
 	}
 
-	if (settings.DABFile.empty())
-	{
-		LOG(ERROR) << "DABFile is empty, unable to flash";
-		return false;
-	}	
+	// After power up, the SST26VF032B is completely write protected. The Si4684 has no command to
+	// unlock it, but the instruction that is send for a chip erase can be changed.
+	const FlashResult unlock = flashSetProperty(PROP_FLASH_ERASE_CHIP_CMD, FLASH_CMD_GLOBAL_UNLOCK) ? flashErase() : FlashResult::Error;
+	step("Flash ontgrendelen" + std::string(unlock == FlashResult::Timeout ? ": radiochip antwoordt niet, toch verder proberen" : ""), unlock == FlashResult::Ok);
+	// Restarting the radio chip restores the erase command, and the flash remains unlocked
+	if (!step("Radiochip opnieuw starten", prepare() && (flashGetProperty(PROP_FLASH_ERASE_CHIP_CMD).VALUE == FLASH_CMD_ERASE_CHIP))) return false;
+	if (!step("Flash wissen", flashErase() == FlashResult::Ok)) return false;
+	std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
-    LOG(INFO) << "Loading BootFile: " << settings.BootFile;
-	if (!hostLoad(settings.BootFile))
-    {
-        LOG(ERROR) << "Error loading BootFile";
-        return false;
-    }
-	//Must wait a bit
-	std::this_thread::sleep_for( std::chrono::milliseconds(4));
-
-	DABStatus loadInitStatus(sendCommand(SI468X_LOAD_INIT, std::vector<uint8_t> ({0x00}), 0, WAIT_CTS, 1));
-	if (loadInitStatus.error())
+	// The manual does not tell which CRC32 is used
+	const std::vector<uint8_t> firstBlock(image.begin(), image.begin() + std::min<size_t>(image.size(), FIRMWARE_BLOCK_SIZE));
+	if (!step("Eerste blok schrijven", writeFlashBlock(firstBlock, DAB_IMAGE_ADDRESS))) return false;
+	const CrcVariant* variant = nullptr;
+	for (const auto& candidate : CRC_VARIANTS)
 	{
-		LOG(ERROR) << "Load init resulted in a error: " << loadInitStatus.toString();
-		return false;
+		if (flashCheckCrc(calculateCrc(firstBlock, candidate), DAB_IMAGE_ADDRESS, firstBlock.size()) == FlashResult::Ok)
+		{
+			variant = &candidate;
+			break;
+		}
+		clearError();
+	}
+	step(variant ? std::string("Eerste blok teruglezen, CRC: ") + variant->mName : "Eerste blok teruglezen: geen enkele CRC klopt", variant != nullptr);
+
+	auto start = std::chrono::steady_clock::now();
+	const auto seconds = [&start]()
+	{
+		std::stringstream ss;
+		ss << std::fixed << std::setprecision(1) << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << " s";
+		return ss.str();
+	};
+	bool written = true;
+	for (size_t position = firstBlock.size(); written && (position < image.size()); position += FIRMWARE_BLOCK_SIZE)
+	{
+		const size_t end = std::min<size_t>(image.size(), position + FIRMWARE_BLOCK_SIZE);
+		written = writeFlashBlock(std::vector<uint8_t>(image.begin() + position, image.begin() + end), DAB_IMAGE_ADDRESS + position);
+	}
+	if (!step("Volledige firmware schrijven (" + std::to_string(image.size()) + " bytes, " + seconds() + ")", written)) return false;
+
+	if (variant)
+	{
+		const bool complete = flashCheckCrc(calculateCrc(image, *variant), DAB_IMAGE_ADDRESS, image.size()) == FlashResult::Ok;
+		if (!complete) clearError();
+		step("Volledige firmware controleren", complete);
 	}
 
-	//readFlashProperties();
-//	flashSetProperty(PROP_FLASH_ERASE_CHIP_CMD, 0x60);
-//	readFlashProperties();
-
-    // auto sysState2 = readSysState();
-    // VLOG(1) << "System state after Init: " << sysState2.toString();
-
-	VLOG(1) << "Erase Flash";
-    std::vector<uint8_t> flashEraseParams;
-	flashEraseParams.push_back(0xFF); // Full chip
-	flashEraseParams.push_back(0xDE);
-	flashEraseParams.push_back(0xC0);
-
-    DABStatus flashEraseStatus(sendCommand(SI468X_FLASH_LOAD, flashEraseParams, 0, WAIT_CTS, 10));	
-	if (flashEraseStatus.error())
-	{
-		LOG(ERROR) << "Error Flash: " << flashEraseStatus.toString();
-		return false;
-	}	
-	
-	VLOG(1) << "Write bootfile " << settings.BootFile << " to flash.";
-	if (!writeFlashImage(settings.BootFile, BOOT_IMAGE_ADDRESS))
-	{
-		LOG(ERROR) << "Error writing Boot to flash";
-		return false;
-	}
-
-	VLOG(1) << "Write DAB image " << settings.DABFile << " to flash.";
-	if (!writeFlashImage(settings.DABFile, DAB_IMDAGE_ADDRESS))
-	{
-		LOG(ERROR) << "Error writing Boot to flash";
-		return false;
-	}	
-
-	return true;
+	// The real test, also when the CRC is not known
+	Si4684Settings flashSettings(settings);
+	flashSettings.LoadFromFlash = true;
+	reset();
+	start = std::chrono::steady_clock::now();
+	const bool started = init(flashSettings);
+	return step("DAB starten vanuit de flash (" + seconds() + ", versie: " + (started ? getFunctionInfo().toString() : "geen") + ")", started);
 }
 
 DABStatus Si4684::getStatus()
@@ -555,149 +579,97 @@ bool Si4684::flashLoad(uint32_t address)
 	return !status.error();
 }
 
-bool Si4684::flashLoad(uint32_t address, uint32_t crc, uint32_t size)
+// The Si4684 expects all values with the least significant byte first
+FlashResult Si4684::flashCommand(uint8_t subCommand, uint8_t key1, uint8_t key2, const std::vector<uint32_t>& values, const std::vector<uint8_t>& data)
 {
-	VLOG(1) << "Flash LOAD_INIT";
-	DABStatus loadInitStatus(sendCommand(SI468X_LOAD_INIT, std::vector<uint8_t> ({0x00}), 0, WAIT_CTS, 1));
-	if (loadInitStatus.error())
+	std::vector<uint8_t> params({subCommand, key1, key2});
+	for (const uint32_t value : values)
 	{
-		LOG(ERROR) << "Load init resulted in a error: " << loadInitStatus.toString();
-		return false;
+		params.push_back(value & 0xFF);
+		params.push_back((value >> 8) & 0xFF);
+		params.push_back((value >> 16) & 0xFF);
+		params.push_back((value >> 24) & 0xFF);
 	}
-	std::this_thread::sleep_for( std::chrono::milliseconds(50));
+	params.insert(params.end(), data.begin(), data.end());
 
-	LOG(INFO) << "Flash FLASH_LOAD IMG (Witch CRC Check), address: 0x0" <<  std::hex << address << ", crc: 0x" <<  std::uppercase << std::hex << crc << ", size: " << std::dec << size;
-	std::vector<uint8_t> params;
-	params.push_back(0x00); //CMD (0x00: without CRC, 0x01: With CRC Check)
-	params.push_back(0x00); //PAD0
-	params.push_back(0x00); //PAD1
-
-	// params.push_back((crc >> 24) & 0xFF);
-	// params.push_back((crc >> 16) & 0xFF);
-	// params.push_back((crc >> 8) & 0xFF);
-	// params.push_back(crc & 0xFF);
-
-	params.push_back(address & 0xFF);
-	params.push_back((address >> 8) & 0xFF);
-	params.push_back((address >> 16) & 0xFF);
-	params.push_back((address >> 24) & 0xFF);
-
-	// params.push_back((size >> 24) & 0xFF);
-	// params.push_back((size >> 16) & 0xFF);
-	// params.push_back((size >> 8) & 0xFF);
-	// params.push_back(size & 0xFF);
-	params.push_back(0x00);
-	params.push_back(0x00);
-	params.push_back(0x00);
-	params.push_back(0x00);
-
-	//std::this_thread::sleep_for( std::chrono::milliseconds(3000));
-
-	DABStatus status(sendCommand(SI468X_FLASH_LOAD, params, 4, WAIT_CTS));
-	if (status.error())
-	{
-		LOG(ERROR) << "Flash load status: " << status.toString();
-	}
-	return !status.error();
+	DABStatus status(sendCommand(SI468X_FLASH_LOAD, params, 0, WAIT_CTS));
+	if (!status.CTS) return FlashResult::Timeout;
+	return status.error() ? FlashResult::Error : FlashResult::Ok;
 }
 
-bool Si4684::writeFlashImage(const std::string& fileName, uint32_t address)
+FlashResult Si4684::flashErase()
 {
-	LOG(INFO) << "Writing file: " << fileName << " to flash (with CRC check). Address: 0x" << std::hex << address;
-	std::vector<uint8_t> firmware;
-	uint32_t currentAddress = address;
-	if (readFile(fileName,  firmware))
+	return flashCommand(FLASH_ERASE_CHIP, 0xDE, 0xC0, {});
+}
+
+bool Si4684::writeFlashBlock(const std::vector<uint8_t>& block, uint32_t address)
+{
+	return flashCommand(FLASH_WRITE_BLOCK, 0x0C, 0xED, {0, address, static_cast<uint32_t>(block.size())}, block) == FlashResult::Ok;
+}
+
+FlashResult Si4684::flashCheckCrc(uint32_t crc, uint32_t address, uint32_t size)
+{
+	return flashCommand(FLASH_CHECK_CRC32, 0x00, 0x00, {crc, address, size});
+}
+
+// Asks the JEDEC id instead of the content, by changing the read instruction of the Si4684.
+// The chip can only compare a CRC, so compare it with everything that can be expected.
+FlashContent Si4684::flashIdentify()
+{
+	const size_t SIZE = 12;
+	const std::vector<uint8_t> ID({0xBF, 0x26, 0x42}); // Is repeated by the flash
+	std::vector<std::pair<FlashContent, std::vector<uint8_t>>> expected;
+	for (size_t start = 0; start < ID.size(); ++start)
 	{
-		LOG(INFO) << "Firmware size: " << firmware.size();
-		auto fileCrc = crc32<IEEE8023_CRC32_POLYNOMIAL>(0xFFFFFFFF, firmware.begin(), firmware.end());
-		LOG(INFO) << "File CRC: 0x" << std::uppercase << std::hex << fileCrc;
-
-		int bytesSend = 0;
-		auto filePos = firmware.begin();
-		while(filePos != firmware.end())
-		{
-			int amountToSend = (firmware.end() - filePos) >= FIRMWARE_BLOCK_SIZE ? FIRMWARE_BLOCK_SIZE : firmware.end() - filePos;
-			std::vector<uint8_t> firmwareBlock(filePos, (filePos + amountToSend));
-
-			auto blockCrc = crc32<IEEE8023_CRC32_POLYNOMIAL>(0xFFFFFFFF, firmwareBlock.begin(), firmwareBlock.end());
-			
-			VLOG(3) << "CRC32: 0x" << std::hex << blockCrc;
-
-
-			// std::vector<uint8_t> writeFlashParams({FLASH_WRITE_BLOCK_READBACK_VERIFY, 0x0C, 0xED});
-			// writeFlashParams.push_back((blockCrc >> 24) & 0xFF);
-			// writeFlashParams.push_back((blockCrc >> 16) & 0xFF);
-			// writeFlashParams.push_back((blockCrc >> 8) & 0xFF);
-			// writeFlashParams.push_back(blockCrc & 0xFF);
-
-			std::vector<uint8_t> writeFlashParams({FLASH_WRITE_BLOCK, 0x0C, 0xED});
-			writeFlashParams.push_back(0x00);
-			writeFlashParams.push_back(0x00);
-			writeFlashParams.push_back(0x00);
-			writeFlashParams.push_back(0x00);
-
-
-			writeFlashParams.push_back((currentAddress >> 24) & 0xFF);
-			writeFlashParams.push_back((currentAddress >> 16) & 0xFF);
-			writeFlashParams.push_back((currentAddress >> 8) & 0xFF);
-			writeFlashParams.push_back(currentAddress & 0xFF);
-
-			uint32_t blockSize = firmwareBlock.size();
-			writeFlashParams.push_back((blockSize >> 24) & 0xFF);
-			writeFlashParams.push_back((blockSize >> 16) & 0xFF);
-			writeFlashParams.push_back((blockSize >> 8) & 0xFF);
-			writeFlashParams.push_back(blockSize & 0xFF);
-
-			currentAddress += blockSize;
-			VLOG(10) << "Current Address: 0x" << std::hex << currentAddress << ", size: " << blockSize;
-
-			std::copy (firmwareBlock.begin(),firmwareBlock.end(),back_inserter(writeFlashParams));
-
-			VLOG(30) << "Sending bytes: " << firmwareBlock.size() << ", already send: " << bytesSend;
-			VLOG(40) << vectorToHexString(writeFlashParams, false, true);
-
-			DABStatus flashWriteStatus(sendCommand(SI468X_FLASH_LOAD, writeFlashParams, 0, WAIT_CTS, 50));
-			if (flashWriteStatus.error())
-			{
-				LOG(ERROR) << "Flash write resulted in a error: " << flashWriteStatus.toString();
-                return false;
-			}
-
-			bytesSend += firmwareBlock.size();
-
-			std::advance(filePos , amountToSend);
-		}
-
-		VLOG(1) << "Total bytes written: " << bytesSend;
-		
-        return true;	
+		std::vector<uint8_t> data;
+		for (size_t i = 0; i < SIZE; ++i) data.push_back(ID[(start + i) % ID.size()]);
+		expected.push_back(std::make_pair(FlashContent::Identified, data));
 	}
-    else
-    {
-        LOG(ERROR) << "Error reading file: " << fileName;
-        return false;
-    }
+	expected.push_back(std::make_pair(FlashContent::OnlyOnes, std::vector<uint8_t>(SIZE, 0xFF)));
+	expected.push_back(std::make_pair(FlashContent::OnlyZeros, std::vector<uint8_t>(SIZE, 0x00)));
+
+	if (!flashSetProperty(PROP_FLASH_READ_CMD, FLASH_CMD_JEDEC_ID)) return FlashContent::NoAnswer;
+	for (const auto& candidate : expected)
+	{
+		for (const auto& variant : CRC_VARIANTS)
+		{
+			const uint32_t crc = calculateCrc(candidate.second, variant);
+			const FlashResult result = flashCheckCrc(crc, 0, SIZE);
+			if (result == FlashResult::Timeout) return FlashContent::NoAnswer;
+			if (result == FlashResult::Ok)
+			{
+				LOG(INFO) << "Flash data recognised with CRC: " << variant.mName;
+				return candidate.first;
+			}
+			clearError();
+		}
+	}
+	return FlashContent::Unknown;
+}
+
+std::string Si4684::toString(FlashContent content)
+{
+	switch (content)
+	{
+		case FlashContent::Identified: return "SST26VF032B gevonden (BF 26 42)";
+		case FlashContent::OnlyOnes: return "alleen enen, er antwoordt niets";
+		case FlashContent::OnlyZeros: return "alleen nullen, er antwoordt niets";
+		case FlashContent::NoAnswer: return "radiochip blijft wachten";
+		case FlashContent::Unknown: return "onbekend antwoord";
+	}
+	return "";
+}
+
+// AN649: LOAD_INIT clears the error of a failed flash command
+void Si4684::clearError()
+{
+	sendCommand(SI468X_LOAD_INIT, std::vector<uint8_t> ({0x00}), 0, WAIT_CTS, 1);
 }
 
 DABSysState Si4684::readSysState()
 {
 	DABSysState sysState(sendCommand(SI468X_GET_SYS_STATE, std::vector<uint8_t> ({0x00}), 6, WAIT_CTS, 5));
     return sysState;
-}
-
-void Si4684::readFlashProperties()
-{
-	auto spiMode = flashGetProperty(PROP_FLASH_SPI_SPI_MODE);
-	LOG(INFO) << "Flash SPI Mode: " << spiMode.toString();
-
-	auto readCmd = flashGetProperty(PROP_FLASH_READ_CMD);
-	LOG(INFO) << "Flash read cmd: " << readCmd.toString();
-
-	auto writeCmd = flashGetProperty(PROP_FLASH_WRITE_CMD);
-	LOG(INFO) << "Flash write cmd: " << writeCmd.toString();
-
-	auto eraseChip = flashGetProperty(PROP_FLASH_ERASE_CHIP_CMD);
-	LOG(INFO) << "Flash erase chip cmd: " << eraseChip.toString();
 }
 
 std::vector<uint8_t> Si4684::sendCommand(uint8_t command, int resultLength, uint8_t waitMask, int timeForResponseMilliseconds)
@@ -813,7 +785,7 @@ bool Si4684::flashSetProperty(uint16_t property, uint16_t value)
 	setPropertyParams.push_back((value >> 8) & 0xFF);
 
 	DABStatus status(sendCommand(SI468X_FLASH_LOAD, setPropertyParams, 0, WAIT_CTS));
-	return !status.error();
+	return status.CTS && !status.error();
 }
 
 DABReadProperty Si4684::flashGetProperty(uint16_t property)
@@ -823,7 +795,7 @@ DABReadProperty Si4684::flashGetProperty(uint16_t property)
 	getPropertyParams.push_back(property & 0xFF);
 	getPropertyParams.push_back((property >> 8) & 0xFF);
 
-	auto resultData = sendCommand(SI468X_FLASH_LOAD, getPropertyParams, 32, WAIT_CTS);
+	auto resultData = sendCommand(SI468X_FLASH_LOAD, getPropertyParams, 6, WAIT_CTS);
 	DABReadProperty result(resultData, property);	
 	return result;
 }

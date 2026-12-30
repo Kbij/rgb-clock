@@ -35,7 +35,7 @@ public:
 private:
     void parse(const std::vector<uint8_t>& data)
     {
-        if (data.size() > 4)
+        if (data.size() > 5)
         {
             VALUE = (data[5] << 8) + data[4];
         }

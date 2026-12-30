@@ -12,6 +12,7 @@
 #include "lib/cmd/DABCommands.h"
 #include <thread>
 #include <functional>
+#include <ostream>
 #include <set>
 #include <stdint.h>
 
@@ -22,11 +23,26 @@ class MainboardControl;
 
 struct Si4684Settings
 {
-    Si4684Settings(): MiniPatch(), BootFile(), DABFile(), LoadFromFlash(false) {};
-	std::string MiniPatch;
+    Si4684Settings(): BootFile(), DABFile(), LoadFromFlash(false) {};
     std::string BootFile;
     std::string DABFile;
 	bool LoadFromFlash;
+};
+
+enum class FlashResult
+{
+	Ok,
+	Error,
+	Timeout
+};
+
+enum class FlashContent
+{
+	Identified,
+	OnlyOnes,
+	OnlyZeros,
+	Unknown,
+	NoAnswer
 };
 
 class Si4684
@@ -37,7 +53,7 @@ public:
 
     bool reset();
 	bool init(const Si4684Settings& settings);
-	bool writeFlash(const Si4684Settings& settings);
+	bool testFlash(const Si4684Settings& settings, std::ostream& report);
 
 	virtual DABStatus getStatus();
 	DABFunctionInfo getFunctionInfo();
@@ -58,10 +74,14 @@ private:
 	bool powerUp();
 	bool hostLoad(const std::string& fileName);
 	bool flashLoad(uint32_t address);
-	bool flashLoad(uint32_t address, uint32_t crc, uint32_t size);
-	bool writeFlashImage(const std::string& fileName, uint32_t address);
+	FlashResult flashCommand(uint8_t subCommand, uint8_t key1, uint8_t key2, const std::vector<uint32_t>& values, const std::vector<uint8_t>& data = std::vector<uint8_t>());
+	FlashResult flashErase();
+	bool writeFlashBlock(const std::vector<uint8_t>& block, uint32_t address);
+	FlashResult flashCheckCrc(uint32_t crc, uint32_t address, uint32_t size);
+	FlashContent flashIdentify();
+	static std::string toString(FlashContent content);
+	void clearError();
     DABSysState readSysState();
-	void readFlashProperties();
 
     std::vector<uint8_t> sendCommand(uint8_t command, int resultLength, uint8_t waitMask, int timeForResponseMilliseconds = 0);
     std::vector<uint8_t> sendCommand(uint8_t command, const std::vector<uint8_t>& param, int resultLength, uint8_t waitMask, int timeForResponseMilliseconds = 0);

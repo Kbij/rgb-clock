@@ -54,7 +54,12 @@ namespace Hardware
     const uint16_t PROP_FLASH_ERASE_CHIP_CMD = 0x0204;
     //Flash Write
     const uint8_t FLASH_WRITE_BLOCK = 0xF0;
-    const uint8_t FLASH_WRITE_BLOCK_READBACK_VERIFY = 0xF1;
+    const uint8_t FLASH_ERASE_CHIP = 0xFF;
+    const uint8_t FLASH_CHECK_CRC32 = 0x02;
+    //Instructions of the flash itself (SST26VF032B)
+    const uint8_t FLASH_CMD_ERASE_CHIP = 0xC7;
+    const uint8_t FLASH_CMD_JEDEC_ID = 0x9F;
+    const uint8_t FLASH_CMD_GLOBAL_UNLOCK = 0x98;
     
 }
 
