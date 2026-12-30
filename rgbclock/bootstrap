@@ -1,28 +1,97 @@
 #!/bin/bash
-alias BEGINCOMMENT="if [ ]; then"
-alias ENDCOMMENT="fi"
-cwd=$(pwd)
+#
+# Zet de volledige buildomgeving op en bouwt RgbClock en RgbTest.
+#
+#   ./bootstrap          bouwt arm en x86
+#   ./bootstrap arm      statische musl-binary voor de Raspberry Pi  -> bin-arm/
+#   ./bootstrap x86      binary voor deze pc (tests)                 -> bin-x86/
+#   ./bootstrap clean    verwijdert alle bouwresultaten (niet de downloads)
+#
+# Nodig op de pc (x86_64 Linux): git curl tar xz make g++
+# Compiler en cmake worden gedownload naar toolchain/; er is geen root nodig.
+#
+# Andere build type: BUILD_TYPE=Release ./bootstrap arm
 
-args=("$@")
-#echo arguments to the shell
+set -euo pipefail
 
-cd $cwd/toolchain
-wget https://releases.linaro.org/components/toolchain/binaries/6.3-2017.05/arm-linux-gnueabihf/gcc-linaro-6.3.1-2017.05-i686_arm-linux-gnueabihf.tar.xz
-tar -xf gcc-linaro-6.3.1-2017.05-i686_arm-linux-gnueabihf.tar.xz
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+toolchain=$root/toolchain
+build_type=${BUILD_TYPE:-Debug}
+jobs=${JOBS:-$(nproc)}
 
-#Build libraries
-cd libraries
-./build arm
-./build x86
+# ARMv6 hard-float: de enige variant die op elke Raspberry Pi draait (ook Pi 1 en Zero).
+GCC_NAME=armv6-eabihf--musl--stable-2024.05-1
+GCC_URL=https://toolchains.bootlin.com/downloads/releases/toolchains/armv6-eabihf/tarballs/$GCC_NAME.tar.xz
+GCC_SHA256=cc7444189685f9405636568a582395e4e2b95347f8be0e6d63ed4e2791ab9267
 
+# cmake 3.x: versie 4 weigert de oude bibliotheken.
+CMAKE_NAME=cmake-3.31.6-linux-x86_64
+CMAKE_URL=https://github.com/Kitware/CMake/releases/download/v3.31.6/$CMAKE_NAME.tar.gz
+CMAKE_SHA256=5a1133ff103c71eb5120e2cc3de922733e7d8a26a98ae716397e8676adb367bf
 
-cd $cwd/build-x86
-cmake -DCMAKE_BUILD_TYPE=Debug -DCMAKE_TOOLCHAIN_FILE=toolchain-x86.cmake ..
-make 
+die() { echo "FOUT: $*" >&2; exit 1; }
 
-cd $cwd/build-arm
-cmake -DCMAKE_BUILD_TYPE=Debug -DCMAKE_TOOLCHAIN_FILE=toolchain-arm.cmake ..
-make
+# fetch <url> <sha256> <naam> <link>: download, controleer, pak uit en maak een vaste link
+fetch() {
+	local url=$1 sha=$2 name=$3 link=$4
+	local archive=$toolchain/downloads/${url##*/}
 
+	if [ ! -f "$toolchain/$name/.complete" ]; then
+		mkdir -p "$toolchain/downloads"
+		if ! echo "$sha  $archive" | sha256sum --check --status 2>/dev/null; then
+			echo "== Download $name"
+			curl -fL --retry 3 -o "$archive.part" "$url"
+			echo "$sha  $archive.part" | sha256sum --check --status || die "checksum klopt niet: $archive.part"
+			mv "$archive.part" "$archive"
+		fi
+		echo "== Uitpakken $name"
+		rm -rf "${toolchain:?}/$name"
+		tar -xf "$archive" -C "$toolchain"
+		touch "$toolchain/$name/.complete"
+	fi
+	ln -sfn "$name" "$toolchain/$link"
+}
 
+build() {
+	local platform=$1
+	echo "== Bibliotheken ($platform)"
+	JOBS=$jobs "$root/libraries/build" "$platform"
 
+	echo "== RgbClock ($platform, $build_type)"
+	cmake -S "$root" -B "$root/build-$platform" \
+		-DCMAKE_BUILD_TYPE="$build_type" \
+		-DCMAKE_TOOLCHAIN_FILE="$root/build-$platform/toolchain-$platform.cmake"
+	cmake --build "$root/build-$platform" -j "$jobs"
+}
+
+target=${1:-all}
+case $target in
+	arm|x86|all) ;;
+	clean)
+		for p in arm x86; do
+			find "$root/build-$p" -mindepth 1 ! -name "toolchain-$p.cmake" -delete
+			rm -rf "$root/bin-$p" "$root/libraries/sysroot-$p" "$root"/libraries/buildlibs/build-*-"$p"
+		done
+		exit 0 ;;
+	*) die "onbekend doel '$target' (arm, x86, all of clean)" ;;
+esac
+
+[ "$(uname -sm)" = "Linux x86_64" ] || die "dit script werkt alleen op x86_64 Linux"
+for tool in git curl tar xz make g++ sha256sum; do
+	command -v "$tool" >/dev/null || die "'$tool' ontbreekt (Ubuntu/Debian: sudo apt install build-essential git curl xz-utils)"
+done
+
+fetch "$CMAKE_URL" "$CMAKE_SHA256" "$CMAKE_NAME" cmake
+export PATH=$toolchain/cmake/bin:$PATH
+
+if [ "$target" != x86 ]; then
+	fetch "$GCC_URL" "$GCC_SHA256" "$GCC_NAME" arm-musl
+	build arm
+fi
+if [ "$target" != arm ]; then
+	build x86
+fi
+
+echo
+echo "Klaar:"
+ls -l "$root"/bin-*/*

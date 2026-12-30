@@ -8,6 +8,7 @@
 #ifndef I2C_H_
 #define I2C_H_
 #include <stdint.h>
+#include <string>
 #include <vector>
 #include <mutex>
 #include <atomic>

@@ -220,6 +220,8 @@ bool Si4684::writeFlash(const Si4684Settings& settings)
 		LOG(ERROR) << "Error writing Boot to flash";
 		return false;
 	}	
+
+	return true;
 }
 
 DABStatus Si4684::getStatus()

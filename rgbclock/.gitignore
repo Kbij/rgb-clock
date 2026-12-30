@@ -1,0 +1,7 @@
+/bin-*/
+/build-*/*
+!/build-*/toolchain-*.cmake
+/libraries/buildlibs/
+/libraries/sysroot-*/
+/toolchain/*
+!/toolchain/*.tar.xz
