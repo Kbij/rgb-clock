@@ -1,0 +1,10 @@
+<!-- For the themed icons of Android 13 and newer -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M54.00,30.50 L54.00,25.00 M65.75,33.65 L68.50,28.89 M74.35,42.25 L79.11,39.50 M77.50,54.00 L83.00,54.00 M74.35,65.75 L79.11,68.50 M65.75,74.35 L68.50,79.11 M54.00,77.50 L54.00,83.00 M42.25,74.35 L39.50,79.11 M33.65,65.75 L28.89,68.50 M30.50,54.00 L25.00,54.00 M33.65,42.25 L28.89,39.50 M42.25,33.65 L39.50,28.89" android:strokeWidth="3.6" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeColor="#FFFFFF" />
+    <path android:pathData="M54,38 A16,16 0 1 1 53.99,38 Z" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeColor="#FFFFFF" />
+    <path android:pathData="M54,43.5 L54,54 L61,58.5" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeColor="#FFFFFF" />
+</vector>
