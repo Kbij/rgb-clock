@@ -1,0 +1,3 @@
+#pragma once
+
+#define RGBCLOCK_VERSION "@GIT_VERSION@ (commit @GIT_DATE@, @PLATFORM@ @BUILD_TYPE@, @COMPILER@)"

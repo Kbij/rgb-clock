@@ -14,6 +14,7 @@
 #include "AlarmClock.h"
 #include "Config.h"
 #include "AlarmManager.h"
+#include "Version.h"
 
 #include <string>
 #include "glog/logging.h"
@@ -176,6 +177,7 @@ int main (int argc, char* argv[])
 	std::string usage("Raspberry Pi Ultimate Alarm Clock. Sample usage:\n");
 	usage += argv[0];
 	gflags::SetUsageMessage(usage);
+	gflags::SetVersionString(RGBCLOCK_VERSION);
 	gflags::ParseCommandLineFlags(&argc, &argv, true);
 	std::cout << "Starting, registering signals..." << std::endl;
 
@@ -227,6 +229,7 @@ int main (int argc, char* argv[])
 		Hardware::SPI spi("/dev/spidev0.0");
 
 		LOG(INFO) << "Raspberry Pi Ultimate Alarm Clock";
+		LOG(INFO) << "Version: " << RGBCLOCK_VERSION;
 		LOG(INFO) << "=================================";
 
 		// Create the config object; load the XML file with the settings

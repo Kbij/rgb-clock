@@ -29,7 +29,7 @@ build_lib() {
 		git clone --depth 1 -b "$tag" -c advice.detachedHead=false "$url" "$sources/$name"
 	fi
 
-	cmake -S "$sources/$name" -B "$sources/build-$name-$platform" -Wno-dev \
+	cmake -S "$sources/$name" -B "$sources/build-$name-$platform" -Wno-dev --no-warn-unused-cli \
 		-DCMAKE_TOOLCHAIN_FILE="$toolchain_file" \
 		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
 		-DCMAKE_INSTALL_PREFIX="$sysroot" \
@@ -37,6 +37,7 @@ build_lib() {
 		-DCMAKE_PREFIX_PATH="$sysroot" \
 		-DBUILD_SHARED_LIBS=OFF \
 		-DBUILD_TESTING=OFF \
+		-DCMAKE_WARN_DEPRECATED=OFF \
 		"$@"
 	cmake --build "$sources/build-$name-$platform" -j "${JOBS:-$(nproc)}"
 	cmake --install "$sources/build-$name-$platform"

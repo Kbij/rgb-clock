@@ -1,5 +1,3 @@
-cmake_minimum_required(VERSION 2.8)
-
 INCLUDE_DIRECTORIES( ./src )
 INCLUDE_DIRECTORIES( ${SYSROOT}/include )
 file(GLOB lib_SRC
