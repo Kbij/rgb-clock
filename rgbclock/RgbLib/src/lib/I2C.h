@@ -68,6 +68,9 @@ private:
 
 	std::map<uint8_t, bool> mI2CWriteError;
 	std::mutex mBusMutex;
+#ifdef HOSTBUILD
+	std::map<std::pair<uint8_t, uint8_t>, uint8_t> mSimulatedRegisters; // Address and register
+#endif
 	std::mutex mStatMutex;
 	std::map<uint8_t, StatData> mAddressStatistics;
 	StatData mGeneralStatistics;

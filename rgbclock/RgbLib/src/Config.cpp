@@ -13,6 +13,11 @@
 #include <string>
 
 
+namespace
+{
+const int DEFAULT_REMOTE_PORT = 5577;
+}
+
 namespace App {
 
 Config::Config(const std::string& settingsFile):
@@ -62,6 +67,25 @@ bool getDouble(tinyxml2::XMLElement* element, const std::string& name, double& v
 	return false;
 }
 
+// A mistake in these settings may not prevent the clock from starting
+void loadRemote(tinyxml2::XMLElement* settings, SystemConfig& systemConfig)
+{
+	systemConfig.mRemotePort = DEFAULT_REMOTE_PORT;
+	tinyxml2::XMLElement* port = settings->FirstChildElement("remote_port");
+	if (port != nullptr && ((port->QueryIntText(&systemConfig.mRemotePort) != tinyxml2::XML_SUCCESS)
+		|| (systemConfig.mRemotePort < 1) || (systemConfig.mRemotePort > 65535)))
+	{
+		LOG(ERROR) << "Invalid remote_port, using " << DEFAULT_REMOTE_PORT;
+		systemConfig.mRemotePort = DEFAULT_REMOTE_PORT;
+	}
+
+	tinyxml2::XMLElement* password = settings->FirstChildElement("remote_password");
+	if (password != nullptr && password->GetText() != nullptr)
+	{
+		systemConfig.mRemotePassword = password->GetText();
+	}
+}
+
 void Config::loadXML()
 {
 	LOG(INFO) << "Reading settings file: " << mSettingsFile;
@@ -90,6 +114,7 @@ void Config::loadXML()
 		getInteger(settings, "service_id", mSystemConfig.mServiceId, 25348);  //StuBru :-)
 		getInteger(settings, "component_id", mSystemConfig.mComponentId, 8);  //StuBru :-)
 		getByte(settings, "centralio_addr", mSystemConfig.mCentralIO);
+		loadRemote(settings, mSystemConfig);
 		for (tinyxml2::XMLElement* unit = settings->FirstChildElement("clockunit"); unit != NULL; unit = unit->NextSiblingElement())
 		{
 			UnitConfig unitSettings;

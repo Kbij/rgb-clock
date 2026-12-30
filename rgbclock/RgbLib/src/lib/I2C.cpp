@@ -193,6 +193,16 @@ bool I2C::readWriteDataNoRetry(uint8_t address, const std::vector<uint8_t>& writ
 	close(i2cFile);
 	return true;
 #else
+	// Simulation: single registers keep their value. Without this, a light looks detached
+	if (writeData.size() == 2)
+	{
+		mSimulatedRegisters[std::make_pair(address, writeData[0])] = writeData[1];
+	}
+	else if ((writeData.size() == 1) && (readData.size() == 1))
+	{
+		const auto simulated = mSimulatedRegisters.find(std::make_pair(address, writeData[0]));
+		if (simulated != mSimulatedRegisters.end()) readData[0] = simulated->second;
+	}
 	return true;
 #endif
 }

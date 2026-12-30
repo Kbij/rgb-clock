@@ -14,6 +14,9 @@
 #include "AlarmClock.h"
 #include "Config.h"
 #include "AlarmManager.h"
+#include "UnitRegistry.h"
+#include "RemoteControl.h"
+#include "RemoteServer.h"
 #include "Version.h"
 
 #include <string>
@@ -243,6 +246,7 @@ int main (int argc, char* argv[])
 
     	i2c.registerAddresses(config);
 
+		App::UnitRegistry unitRegistry;
 		std::map<std::string, std::unique_ptr<App::AlarmClock>> startedUnits;
 		std::map<std::string, std::unique_ptr<Hardware::Light>> startedLights;
 
@@ -267,6 +271,8 @@ int main (int argc, char* argv[])
 			Hardware::DABReceiver dabReceiver(&si4684, &mainboardControl, systemConfig.mFrequencyId, systemConfig.mServiceId, systemConfig.mComponentId);
 			Hardware::SystemClock systemClock;
 			App::AlarmManager alarmManager(FLAGS_alarmfile, config.units(), mainboardControl, systemClock);
+			App::RemoteControl remoteControl(alarmManager, unitRegistry, RGBCLOCK_VERSION);
+			App::RemoteServer remoteServer(remoteControl, systemConfig.mRemotePort, systemConfig.mRemotePassword);
 
 			do{
 
@@ -279,6 +285,7 @@ int main (int argc, char* argv[])
 							LOG(INFO) << "Creating clock unit: " << configUnit.first;
 							// Unit not found; create a unit
 							startedUnits[configUnit.first] = std::unique_ptr<App::AlarmClock>(new App::AlarmClock(i2c, rtc, dabReceiver, systemConfig, alarmManager, mainboardControl, configUnit.second));
+							unitRegistry.add(startedUnits[configUnit.first].get());
 						}
 
 						if (i2c.probeAddress(configUnit.second.mLight))
@@ -328,6 +335,7 @@ int main (int argc, char* argv[])
 						}
 
 						LOG(ERROR) << "Deleting the clock unit";
+						unitRegistry.remove(unit_it->second.get());
 						unit_it = startedUnits.erase(unit_it);
 					}
 					else
@@ -366,6 +374,10 @@ int main (int argc, char* argv[])
 			LOG(INFO) << "Exit application, cleaning up ...";
 
 			// Delete the clock units
+			for (const auto& unit : startedUnits)
+			{
+				unitRegistry.remove(unit.second.get());
+			}
 			startedUnits.clear();
 
 			// Do the same with the light devices

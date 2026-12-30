@@ -21,6 +21,7 @@
 #include <sstream>
 #include <iomanip>
 #include <memory>
+#include <functional>
 
 namespace Hardware {
 class WatchDogIf;
@@ -34,6 +35,7 @@ enum class AlarmType {Daily, OnTimeSmooth, OnTimeLoud};
 struct Alarm
 {
 	Alarm() :
+		mId(),
 		mEnabled(true),
 		mHour(7),
 		mMinutes(0),
@@ -42,6 +44,7 @@ struct Alarm
 		mUnit(""),
 		mVolume(40),
 		mSignalled(false){};
+	std::string mId; // Unique and permanent; filled in by the AlarmManager
 	bool mEnabled;
 	int mHour;
 	int mMinutes;
@@ -145,6 +148,15 @@ struct Alarm
 };
 
 using AlarmList = std::vector<Alarm>;
+
+enum class AlarmUpdateResult
+{
+	Ok,
+	Rejected,  // By the update function
+	Busy,      // A clock unit is editing the alarms
+	SaveFailed // Nothing changed
+};
+
 class AlarmManager: public Hardware::WatchdogFeederIf {
 
 public:
@@ -159,6 +171,13 @@ public:
 	// The list, only when this unit already is in edit mode; never opens the edit mode
 	AlarmList* alarmsInEdit(std::string unitName);
 	void saveAlarms(std::string unitName);
+
+	// For the remote control: a copy of the saved alarms, without the changes of a unit that is still editing
+	AlarmList alarms(bool& editing);
+	// Change and save the alarms in one step. When update returns false, nothing changes.
+	AlarmUpdateResult updateAlarms(const std::function<bool(AlarmList&)>& update);
+	const std::vector<std::string>& units() const;
+
 	std::string nextAlarm(std::string unitName);
 	std::string nextUnitName(std::string currentUnitName);
 
@@ -188,7 +207,8 @@ private:
 		}
 	};
 	void loadAlarms();
-	void saveAlarms();
+	bool saveAlarms();
+	bool completeIds(); // Returns true when an id was added
 
 	void startAlarmThread();
 	void stopAlarmThread();
@@ -200,6 +220,7 @@ private:
 	Hardware::WatchDogIf& mWatchdDog;
 	Hardware::SystemClockIf& mSystemClock;
 	AlarmList mAlarmList;
+	AlarmList mAlarmsBeforeEdit;
 	std::set<AlarmObserverIf*> mAlarmObservers;
 	std::string mCurrentEditor;
 	std::mutex mAlarmsMutex;

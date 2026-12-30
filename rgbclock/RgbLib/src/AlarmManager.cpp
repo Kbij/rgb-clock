@@ -20,10 +20,24 @@
 #include <fstream>
 #include <pthread.h>
 #include <algorithm>
+#include <cstdio>
+#include <random>
+#include <unistd.h>
 
 namespace
 {
 const int ALARM_CHECK_SECONDS = 1;
+
+std::string createId()
+{
+	std::random_device random;
+	std::stringstream result;
+	for (int i = 0; i < 4; ++i)
+	{
+		result << std::hex << std::setw(8) << std::setfill('0') << random();
+	}
+	return result.str();
+}
 }
 namespace App {
 
@@ -33,6 +47,7 @@ AlarmManager::AlarmManager(const std::string& alarmFile, const std::vector<std::
 		mWatchdDog(watchDog),
 		mSystemClock(systemClock),
 		mAlarmList(),
+		mAlarmsBeforeEdit(),
 		mAlarmObservers(),
 		mCurrentEditor(),
 		mAlarmsMutex(),
@@ -80,6 +95,10 @@ AlarmList* AlarmManager::editAlarms(std::string unitName)
 
 	if ((mCurrentEditor == "") || (mCurrentEditor == unitName) )
 	{
+		if (mCurrentEditor == "")
+		{
+			mAlarmsBeforeEdit = mAlarmList;
+		}
 		mCurrentEditor = unitName;
 		return &mAlarmList;
 	}
@@ -103,8 +122,62 @@ void AlarmManager::saveAlarms(std::string unitName)
 	if (mCurrentEditor == unitName)
 	{
 		mCurrentEditor = "";
+		completeIds();
 		saveAlarms();
 	}
+}
+
+AlarmList AlarmManager::alarms(bool& editing)
+{
+	std::lock_guard<std::mutex> lk_guard(mAlarmsMutex);
+
+	// The editing unit changes mAlarmList without mAlarmsMutex
+	editing = mCurrentEditor != "";
+	return editing ? mAlarmsBeforeEdit : mAlarmList;
+}
+
+AlarmUpdateResult AlarmManager::updateAlarms(const std::function<bool(AlarmList&)>& update)
+{
+	std::lock_guard<std::mutex> lk_guard(mAlarmsMutex);
+
+	if (mCurrentEditor != "")
+	{
+		return AlarmUpdateResult::Busy;
+	}
+
+	AlarmList previous = mAlarmList;
+	if (!update(mAlarmList))
+	{
+		mAlarmList = previous;
+		return AlarmUpdateResult::Rejected;
+	}
+	completeIds();
+	if (!saveAlarms())
+	{
+		mAlarmList = previous;
+		return AlarmUpdateResult::SaveFailed;
+	}
+	return AlarmUpdateResult::Ok;
+}
+
+const std::vector<std::string>& AlarmManager::units() const
+{
+	return mUnitList;
+}
+
+bool AlarmManager::completeIds()
+{
+	bool added = false;
+	std::set<std::string> usedIds;
+	for (auto& alarm : mAlarmList)
+	{
+		while (alarm.mId.empty() || !usedIds.insert(alarm.mId).second)
+		{
+			alarm.mId = createId();
+			added = true;
+		}
+	}
+	return added;
 }
 
 std::string AlarmManager::nextAlarm(std::string unitName)
@@ -191,6 +264,12 @@ void AlarmManager::loadAlarms()
 		for (tinyxml2::XMLElement* alarm = alarms->FirstChildElement("alarm"); alarm != NULL; alarm = alarm->NextSiblingElement())
 		{
 			Alarm alarmSettings;
+			tinyxml2::XMLElement* idElement = alarm->FirstChildElement("id");
+			if ( idElement != nullptr && idElement->GetText() != nullptr )
+			{
+				alarmSettings.mId = idElement->GetText();
+			}
+
 			tinyxml2::XMLElement* enabledElement = alarm->FirstChildElement("enabled");
         	if ( enabledElement != nullptr && enabledElement->GetText() != nullptr )
         	{
@@ -240,6 +319,12 @@ void AlarmManager::loadAlarms()
         	LOG(INFO) << "Alarm loaded: " << alarmSettings.to_string_long();
         	mAlarmList.push_back(alarmSettings);
 		}
+
+		// Alarms from an older version: save the ids, they may not change at each start
+		if (completeIds())
+		{
+			saveAlarms();
+		}
 	}
 	else
 	{
@@ -249,7 +334,7 @@ void AlarmManager::loadAlarms()
 	LOG(INFO) << mAlarmList.size() << " alarms loaded";
 }
 
-void AlarmManager::saveAlarms()
+bool AlarmManager::saveAlarms()
 {
 	tinyxml2::XMLDocument xmlDoc;
 	tinyxml2::XMLDeclaration* decl = xmlDoc.NewDeclaration();
@@ -262,6 +347,10 @@ void AlarmManager::saveAlarms()
 	{
 		tinyxml2::XMLNode* alarmElement = xmlDoc.NewElement("alarm");
 		alarms->InsertEndChild( alarmElement );
+
+		tinyxml2::XMLElement* idElement = xmlDoc.NewElement("id");
+		idElement->SetText(alarm.mId.c_str());
+		alarmElement->InsertEndChild(idElement);
 
 		tinyxml2::XMLElement* enabledElement = xmlDoc.NewElement("enabled");
 		enabledElement->SetText(std::to_string(alarm.mEnabled).c_str());
@@ -292,7 +381,20 @@ void AlarmManager::saveAlarms()
 		alarmElement->InsertEndChild(volumeElement);
 	}
 
-	xmlDoc.SaveFile(mAlarmFile.c_str());
+	// Replace the file in one step: a power failure may not leave a half file, that would lose all alarms
+	const std::string newFile = mAlarmFile + ".new";
+	FILE* file = fopen(newFile.c_str(), "w");
+	bool success = file != nullptr;
+	if (file)
+	{
+		success = xmlDoc.SaveFile(file) == tinyxml2::XML_SUCCESS;
+		success = (fflush(file) == 0) && success;
+		success = (fsync(fileno(file)) == 0) && success;
+		success = (fclose(file) == 0) && success;
+	}
+	success = success && (rename(newFile.c_str(), mAlarmFile.c_str()) == 0);
+	LOG_IF(ERROR, !success) << "Alarms could not be saved in " << mAlarmFile;
+	return success;
 }
 
 void AlarmManager::startAlarmThread()

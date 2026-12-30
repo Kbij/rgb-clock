@@ -9,6 +9,7 @@
 #include <glog/logging.h>
 #include <time.h>
 #include <pthread.h>
+#include <algorithm>
 
 namespace Hardware
 {
@@ -49,7 +50,7 @@ void Light::pwrOn(bool slow)
 	bool startTimers = false;
     {
 		std::lock_guard<std::mutex> lk_guard(mDimmerMutex);
-		if (!mPowerOn)
+		if (!mPowerOn || mPowerDownInitiated) // Also when it is still dimming to off
 		{
 			mPowerDownInitiated = false;
 			internalPwrOn();
@@ -87,6 +88,34 @@ void Light::pwrOff()
 void Light::pwrToggle()
 {
 	mPowerOn ? pwrOff() : pwrOn();
+}
+
+bool Light::isOn()
+{
+	std::lock_guard<std::mutex> lk_guard(mDimmerMutex);
+	return mPowerOn && !mPowerDownInitiated;
+}
+
+void Light::brightness(int percent)
+{
+	const int luminance = std::max(1, std::min(percent, 100)) * MAX_DIMMER_INTENSITY / 100;
+
+	std::lock_guard<std::mutex> lk_guard(mDimmerMutex);
+	mStoredLuminance = luminance;
+	if (mPowerOn && !mPowerDownInitiated)
+	{
+		// The light may still be going up
+		mUpDownTimer.cancelDimmer();
+		mCurrentLuminance = luminance;
+		mRGBLed.luminance(mCurrentLuminance);
+	}
+}
+
+int Light::brightness()
+{
+	std::lock_guard<std::mutex> lk_guard(mDimmerMutex);
+	const int luminance = (mPowerOn && !mPowerDownInitiated) ? mCurrentLuminance : mStoredLuminance;
+	return std::max(1, luminance * 100 / MAX_DIMMER_INTENSITY);
 }
 
 void Light::up(int step)

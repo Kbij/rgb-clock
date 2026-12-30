@@ -36,6 +36,11 @@ public:
 	void pwrOff();
 	void pwrToggle();
 
+	bool isOn();
+	// 1..100 percent; when the light is off: the brightness for the next time
+	void brightness(int percent);
+	int brightness();
+
 	void up(int step);
 	void down(int step);
 

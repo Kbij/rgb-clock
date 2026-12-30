@@ -41,6 +41,9 @@ public:
 	void pwrOn(bool smooth = false, int volume = 0);
 	void pwrOff();
 
+	void volume(int volume); // When the radio is off: the volume for the next time
+	RadioInfo info() const;
+
 	void up(int step);
 	void down(int step);
 
@@ -57,7 +60,7 @@ private:
 	DABReceiver &mDabReceiver;
 	uint8_t mMaskRegister;
 	uint8_t mControlRegister;
-	uint8_t mCurrentVolume;
+	std::atomic<uint8_t> mCurrentVolume;
 	uint8_t mStoredVolume;
     std::set<RadioObserverIf*> mRadioObservers;
     std::recursive_mutex mRadioObserversMutex;

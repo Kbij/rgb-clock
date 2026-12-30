@@ -44,7 +44,9 @@ struct SystemConfig
 		mCentralIO(),
 		mFrequencyId(),
 		mServiceId(),
-		mComponentId()
+		mComponentId(),
+		mRemotePort(),
+		mRemotePassword()
 	{
 	}
 	uint8_t mHardwareRevision;
@@ -54,6 +56,8 @@ struct SystemConfig
 	int mFrequencyId;
 	int mServiceId;
 	int mComponentId;
+	int mRemotePort;
+	std::string mRemotePassword; // Empty: no remote control
 };
 
 

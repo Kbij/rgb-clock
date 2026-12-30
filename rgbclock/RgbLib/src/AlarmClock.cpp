@@ -23,6 +23,7 @@ namespace App {
 AlarmClock::AlarmClock(Hardware::I2C &i2c, Hardware::RTC &rtc, Hardware::DABReceiver & dabReceiver, const SystemConfig &systemConfig, AlarmManager &alarmManager, Hardware::MainboardControl &mainboardControl, const UnitConfig& unitConfig) :
 	mUnitConfig(unitConfig),
 	mKeyboard(i2c, unitConfig.mKeyboard, mainboardControl),
+	mDABInfo(),
 	mRadio(i2c, unitConfig.mAmplifier, dabReceiver),
 	mAlarmManager(alarmManager),
 	mMainboardControl(mainboardControl),
@@ -41,6 +42,7 @@ AlarmClock::AlarmClock(Hardware::I2C &i2c, Hardware::RTC &rtc, Hardware::DABRece
 	mKeyboard.registerKeyboardObserver(&mRadio);
 	mKeyboard.registerKeyboardObserver(&mMainboardControl);
 	mRadio.registerRadioObserver(&mDisplay);
+	mRadio.registerRadioObserver(&mDABInfo);
 	mAlarmManager.registerAlarmObserver(this);
 }
 
@@ -53,6 +55,7 @@ AlarmClock::~AlarmClock()
 	mKeyboard.unRegisterKeyboardObserver(&mRadio);
 	mKeyboard.unRegisterKeyboardObserver(this);
 	mRadio.unRegisterRadioObserver(&mDisplay);
+	mRadio.unRegisterRadioObserver(&mDABInfo);
 
 	Hardware::Light* light;
 	{
@@ -165,6 +168,70 @@ void AlarmClock::alarmOff()
 {
 	LOG(INFO) << "Alarm off received";
 	mAlarmOff = true;
+}
+
+UnitStatus AlarmClock::status()
+{
+	const Hardware::RadioInfo radio = mRadio.info();
+	const Hardware::DABInfo dab = mDABInfo.info();
+
+	UnitStatus result;
+	result.mClockState = mClockState;
+	result.mRadioOn = radio.mState == Hardware::RadioState::PwrOn;
+	result.mVolume = radio.mVolume;
+	// The receiver does not clear its texts when the radio stops
+	result.mStation = result.mRadioOn ? dab.StationName : "";
+	result.mRadioText = result.mRadioOn ? dab.Info : "";
+	result.mSignal = result.mRadioOn ? dab.ReceiveLevel : 0;
+
+	std::lock_guard<std::recursive_mutex> lk_guard(mLightMutex);
+	result.mHasLight = mLight != nullptr;
+	result.mLightOn = mLight && mLight->isOn();
+	result.mBrightness = mLight ? mLight->brightness() : 0;
+	return result;
+}
+
+void AlarmClock::radioPower(bool on)
+{
+	const bool isOn = mRadio.info().mState == Hardware::RadioState::PwrOn;
+	if (on && !isOn)
+	{
+		mRadio.pwrOn();
+	}
+	if (!on && isOn)
+	{
+		mRadio.pwrOff();
+	}
+}
+
+void AlarmClock::radioVolume(int volume)
+{
+	mRadio.volume(volume);
+}
+
+bool AlarmClock::lightPower(bool on)
+{
+	std::lock_guard<std::recursive_mutex> lk_guard(mLightMutex);
+	if (!mLight)
+	{
+		return false;
+	}
+	if (on != mLight->isOn())
+	{
+		on ? mLight->pwrOn() : mLight->pwrOff();
+	}
+	return true;
+}
+
+bool AlarmClock::lightBrightness(int percent)
+{
+	std::lock_guard<std::recursive_mutex> lk_guard(mLightMutex);
+	if (!mLight)
+	{
+		return false;
+	}
+	mLight->brightness(percent);
+	return true;
 }
 
 void AlarmClock::startAlarm(bool smooth)

@@ -8,6 +8,7 @@
 #ifndef ALARMCLOCK_H_
 #define ALARMCLOCK_H_
 #include "AlarmObserverIf.h"
+#include "RemoteUnitIf.h"
 
 #include "lib/Keyboard.h"
 #include "lib/KeyboardObserverIf.h"
@@ -32,7 +33,7 @@ namespace App
 {
 class AlarmManager;
 
-class AlarmClock : public Hardware::KeyboardObserverIf, public App::AlarmObserverIf {
+class AlarmClock : public Hardware::KeyboardObserverIf, public App::AlarmObserverIf, public App::RemoteUnitIf {
 public:
 	AlarmClock(Hardware::I2C &i2c, Hardware::RTC &rtc, Hardware::DABReceiver &DABReceiver, const SystemConfig &systemConfig, AlarmManager &alarmManager, Hardware::MainboardControl &mainboardControl, const UnitConfig& unitConfig);
 	virtual ~AlarmClock();
@@ -53,7 +54,34 @@ public:
 	void alarmSnooze();
 	void alarmOff();
 
+	// RemoteUnitIf
+	UnitStatus status();
+	void radioPower(bool on);
+	void radioVolume(int volume);
+	bool lightPower(bool on);
+	bool lightBrightness(int percent);
+
 private:
+	// Remembers what the receiver tells, for the remote control
+	class DABInfoKeeper: public Hardware::RadioObserverIf
+	{
+	public:
+		void radioDABUpdate(Hardware::DABInfo info)
+		{
+			std::lock_guard<std::mutex> lk_guard(mMutex);
+			mInfo = info;
+		}
+		void radioStateUpdate(Hardware::RadioInfo radioInfo) {};
+		Hardware::DABInfo info()
+		{
+			std::lock_guard<std::mutex> lk_guard(mMutex);
+			return mInfo;
+		}
+	private:
+		std::mutex mMutex;
+		Hardware::DABInfo mInfo;
+	};
+
 	void startAlarm(bool smooth);
 
 	void startAlarmMaintenanceThread();
@@ -62,6 +90,7 @@ private:
 
 	const UnitConfig& mUnitConfig;
 	Hardware::Keyboard mKeyboard;
+	DABInfoKeeper mDABInfo; // Must outlive the radio
 	Hardware::Radio mRadio;
 	AlarmManager& mAlarmManager;
     Hardware::MainboardControl &mMainboardControl;

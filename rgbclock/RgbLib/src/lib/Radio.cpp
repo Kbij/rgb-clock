@@ -10,6 +10,7 @@
 #include "I2C.h"
 #include <glog/logging.h>
 #include <iostream>
+#include <algorithm>
 #include <cmath>
 #include <pthread.h>
 
@@ -27,7 +28,7 @@ Radio::Radio(I2C &i2c, uint8_t amplifierAddress, DABReceiver &dabReceiver):
 	mMaskRegister(0),
 	mControlRegister(0),
 	mCurrentVolume(STARTUP_VOLUME),
-	mStoredVolume(0),
+	mStoredVolume(STARTUP_VOLUME),
 	mRadioObservers(),
 	mRadioObserversMutex(),
 	mRadioMutex(),
@@ -174,6 +175,28 @@ void Radio::pwrOff()
 	mDabReceiver.powerOff();
 
 	unRegisterFMReceiver();
+}
+
+void Radio::volume(int volume)
+{
+	// A slow volume up from an alarm must not continue
+	mUpDownTimer.cancelDimmer();
+
+	std::lock_guard<std::recursive_mutex> lk_guard(mRadioMutex);
+	mCurrentVolume = std::max(1, std::min(volume, 99));
+	mStoredVolume = mCurrentVolume;
+	if (mState == RadioState::PwrOn)
+	{
+		writeRegisters();
+	}
+}
+
+RadioInfo Radio::info() const
+{
+	RadioInfo info;
+	info.mState = mState;
+	info.mVolume = mCurrentVolume;
+	return info;
 }
 
 void Radio::up(int step)
